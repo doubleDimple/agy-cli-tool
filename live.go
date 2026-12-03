@@ -29,7 +29,7 @@ func runTerminalSession(command string, args []string) error {
 		return fmt.Errorf("agy-hud %s requires agy on PATH", command)
 	}
 	if tmux == "" && screen == "" {
-		// The installed agy status callback draws the pet in the native UI.
+		// The installed agy status callback draws the orbit in the native UI.
 		cmd := exec.Command(agy, args...)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		return cmd.Run()
@@ -316,7 +316,7 @@ func captureLive(in io.Reader, out io.Writer, lang string) error {
 		_, _ = io.WriteString(conn, renderTitle(s))
 		_ = conn.Close()
 	}
-	// The independent row owns the cat and the timed usage summary.
+	// The independent row owns the orbit and the timed usage summary.
 	// Keep a single localized project/activity label in the agy prompt.
 	width := hudContentWidth(s.Width)
 	label := petLabel(s, petPhase(s.State, s.Planning, s.Confirm, false), false)

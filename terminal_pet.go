@@ -7,7 +7,7 @@ import "strings"
 func renderTerminalPet(s hudState, finished, full bool) string {
 	s.State = petActivity(s)
 	width := hudContentWidth(s.Width)
-	if width < terminalCatWidth {
+	if width < orbitSpriteWidth {
 		if full {
 			return renderStatus(s)
 		}
@@ -31,10 +31,10 @@ func renderTerminalPet(s hudState, finished, full bool) string {
 			info = append(info, cleanLabel(strings.TrimSpace(s.QuotaLabel+" "+s.QuotaValue)))
 		}
 	}
-	rows := terminalCat(s)
-	space := width - terminalCatWidth
+	rows := terminalOrbit(s)
+	space := width - orbitSpriteWidth
 	// On phone-sized screens, give the text a separate row when it would
-	// otherwise be hidden behind the cat.
+	// otherwise be hidden behind the orbit.
 	if space < 12 {
 		for i := range rows {
 			rows[i] = strings.Repeat(" ", space) + rows[i]

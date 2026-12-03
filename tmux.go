@@ -37,7 +37,7 @@ func writeTmuxSnapshot(dir string, s hudState) error {
 	return writeAtomic(filepath.Join(dir, "tmux-view.json"), data, 0600)
 }
 
-// Only the cat's cells carry a mouse range. Expanding upward preserves both
+// Only the orbit's cells carry a mouse range. Expanding upward preserves both
 // the click target and keyboard focus in agy. Use a private server/config.
 const tmuxPetConfig = `set -g mouse on
 set -g prefix None
@@ -46,11 +46,11 @@ set -g status-style default
 set -g status-interval 0
 set -g status 4
 set -g @orbit_open 0
-set -g status-format[0] '#[align=right]#{?@orbit_open,#{ORBIT_LINE0},#[range=right]#{ORBIT_CAT0}#[norange]}'
-set -g status-format[1] '#[align=right]#{?@orbit_open,#{ORBIT_LINE1}  ,}#[range=right]#{?@orbit_open,#{ORBIT_CAT0},#{ORBIT_CAT1}}#[norange]'
-set -g status-format[2] '#[align=right]#{?@orbit_open,#{ORBIT_LINE2}  ,}#[range=right]#{?@orbit_open,#{ORBIT_CAT1},#{ORBIT_CAT2}}#[norange]'
-set -g status-format[3] '#[align=right]#{?@orbit_open,#{ORBIT_LINE3}  ,#{ORBIT_RECEIPT}}#[range=right]#{?@orbit_open,#{ORBIT_CAT2},#{ORBIT_CAT3}}#[norange]'
-set -g status-format[4] '#[align=right,range=right]#{ORBIT_CAT3}#[norange]'
+set -g status-format[0] '#[align=right]#{?@orbit_open,#{ORBIT_LINE0},#[range=right]#{ORBIT_SPRITE0}#[norange]}'
+set -g status-format[1] '#[align=right]#{?@orbit_open,#{ORBIT_LINE1}  ,}#[range=right]#{?@orbit_open,#{ORBIT_SPRITE0},#{ORBIT_SPRITE1}}#[norange]'
+set -g status-format[2] '#[align=right]#{?@orbit_open,#{ORBIT_LINE2}  ,}#[range=right]#{?@orbit_open,#{ORBIT_SPRITE1},#{ORBIT_SPRITE2}}#[norange]'
+set -g status-format[3] '#[align=right]#{?@orbit_open,#{ORBIT_LINE3}  ,#{ORBIT_RECEIPT}}#[range=right]#{?@orbit_open,#{ORBIT_SPRITE2},#{ORBIT_SPRITE3}}#[norange]'
+set -g status-format[4] '#[align=right,range=right]#{ORBIT_SPRITE3}#[norange]'
 bind-key -T root MouseUp1StatusRight if-shell -F '#{@orbit_open}' { set -g @orbit_open 0 ; set -g status 4 } { set -g @orbit_open 1 ; set -g status 5 }
 `
 
@@ -102,7 +102,7 @@ func runTmuxLive(tmux, agy, dir string, args []string) error {
 	return err
 }
 
-var tmuxFields = [...]string{"LINE0", "LINE1", "LINE2", "LINE3", "RECEIPT", "CAT0", "CAT1", "CAT2", "CAT3"}
+var tmuxFields = [...]string{"LINE0", "LINE1", "LINE2", "LINE3", "RECEIPT", "SPRITE0", "SPRITE1", "SPRITE2", "SPRITE3"}
 
 func tmuxView(s petStats, now time.Time) [len(tmuxFields)]string {
 	tr := func(en, zh string) string { return hudText(s.Lang, en, zh) }
@@ -148,7 +148,7 @@ func tmuxView(s petStats, now time.Time) [len(tmuxFields)]string {
 		if width <= 0 {
 			width = 80
 		}
-		receipt = shortenLabel(receipt, width-terminalCatWidth-2)
+		receipt = shortenLabel(receipt, width-orbitSpriteWidth-2)
 	} else if s.Confirm {
 		receipt = "[!]"
 	}
@@ -162,7 +162,7 @@ func tmuxView(s petStats, now time.Time) [len(tmuxFields)]string {
 	if view[4] != "" {
 		view[4] += "  "
 	}
-	copy(view[5:], tmuxCat(h))
+	copy(view[5:], tmuxOrbit(h))
 	return view
 }
 

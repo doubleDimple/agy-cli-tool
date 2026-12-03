@@ -160,7 +160,7 @@ func TestLiveFooterAdvancesWithoutNewHostSnapshots(t *testing.T) {
 	if !strings.Contains(activity.footer(start), activity.Summary) {
 		t.Fatal("missing completion summary")
 	}
-	if got := activity.footer(time.Unix(26, 0)); got != restingCat {
+	if got := activity.footer(time.Unix(26, 0)); got != restingGlyph {
 		t.Errorf("summary persisted after timeout: %q", got)
 	}
 }

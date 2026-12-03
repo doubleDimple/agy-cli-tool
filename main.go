@@ -53,9 +53,9 @@ const usageZH = `agy-hud — Antigravity CLI 的项目状态栏
 
   agy-hud setup                    安装并启用状态栏和终端标题
   agy-hud uninstall                卸载并恢复先前的配置
-  agy-hud preview [--width 80]     预览小猫、奔跑动作和完成摘要
-  agy-hud pet [agy 参数]           启动带猫的 agy，有 tmux 或 Screen 时连续播放动画
-  agy-hud live [agy 参数]          使用 tmux 或 Screen 运行 agy（tmux 3.2+ 支持点击小猫）
+  agy-hud preview [--width 80]     预览轨道图标、环绕动画和完成摘要
+  agy-hud pet [agy 参数]           启动带轨道图标的 agy，有 tmux 或 Screen 时连续播放动画
+  agy-hud live [agy 参数]          使用 tmux 或 Screen 运行 agy（tmux 3.2+ 支持点击图标）
   agy-hud lang [en|zh]             查看当前语言，或保存默认语言
   agy-hud status                   从标准输入读取 agy JSON，输出状态栏
   agy-hud title                    从标准输入读取 agy JSON，输出标签页标题
@@ -67,9 +67,9 @@ const usageEN = `agy-hud — project status for Antigravity CLI
 
   agy-hud setup                   Install the status line and window title
   agy-hud uninstall               Uninstall and restore previous settings
-  agy-hud preview [--width 80]    Preview the resting cat, run cycle and turn summary
-  agy-hud pet [agy arguments]     Start agy with the cat (continuous animation with tmux or Screen)
-  agy-hud live [agy arguments]    Run agy in tmux or Screen (clickable cat in tmux 3.2+)
+  agy-hud preview [--width 80]    Preview the resting orbit, circling animation and turn summary
+  agy-hud pet [agy arguments]     Start agy with the orbit (continuous animation with tmux or Screen)
+  agy-hud live [agy arguments]    Run agy in tmux or Screen (clickable orbit in tmux 3.2+)
   agy-hud lang [en|zh]            Show or set the default HUD language
   agy-hud status                  Read an agy snapshot and print the status line
   agy-hud title                   Read an agy snapshot and print the tab title
@@ -117,7 +117,7 @@ func run(args []string, in io.Reader, out io.Writer) error {
 	case "live", "pet":
 		return runTerminalSession(command, args[1:])
 	case "pet-access":
-		_, err := fmt.Fprintln(out, hudText(lang, "The cat now runs inside the terminal. Start agy.", "小猫已改为在终端内显示。启动 agy 即可。"))
+		_, err := fmt.Fprintln(out, hudText(lang, "The HUD now runs inside the terminal. Start agy.", "HUD 已改为在终端内显示。启动 agy 即可。"))
 		return err
 	case "live-capture":
 		return captureLive(in, out, lang)

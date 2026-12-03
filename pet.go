@@ -2,15 +2,15 @@ package main
 
 import "strings"
 
-const restingCat = "[__=^.^=__]"
+const restingGlyph = "--(>_)--"
 
-// One line keeps the cat visible on SSH clients with only an ASCII font.
-// The face stays put while the tail and paws move through a running stride.
-var runningCat = [...]string{
-	`~\_=^.^=/_`,
-	`^/\=^.^=\_`,
-	`~_/=^.^=_\`,
-	`^\/=^.^=_/`,
+// One line keeps the orbit visible on SSH clients with only an ASCII font.
+// The planet stays put while the satellite sweeps across the ring.
+var circlingGlyph = [...]string{
+	`o-(>_)--`,
+	`-o(>_)--`,
+	`--(>_)o-`,
+	`--(>_)-o`,
 }
 
 func petPhase(state string, planning, confirm, finished bool) string {
@@ -30,7 +30,7 @@ func petPhase(state string, planning, confirm, finished bool) string {
 	return state
 }
 
-func catIsRunning(phase string) bool {
+func orbitIsMoving(phase string) bool {
 	switch phase {
 	case "working", "thinking", "tool_use", "reviewing", "planning", "confirm":
 		return true
@@ -39,10 +39,10 @@ func catIsRunning(phase string) bool {
 }
 
 func petGlyph(state string, planning, confirm, finished bool, frame int64) string {
-	if catIsRunning(petPhase(state, planning, confirm, finished)) {
-		return runningCat[uint64(frame)%uint64(len(runningCat))]
+	if orbitIsMoving(petPhase(state, planning, confirm, finished)) {
+		return circlingGlyph[uint64(frame)%uint64(len(circlingGlyph))]
 	}
-	return restingCat
+	return restingGlyph
 }
 
 func petLabel(s hudState, phase string, short bool) string {
@@ -65,9 +65,9 @@ func renderPetSummary(s hudState, finished bool, deltaInput, deltaOutput *int64)
 	return line
 }
 
-// The inclusive, 1-based cell positions cover only the drawn cat. The live
+// The inclusive, 1-based cell positions cover only the drawn orbit. The live
 // interface can use the same layout for painting and hit testing. A tiny pane
-// with no room for the cat receives an empty hit region (0, 0).
+// with no room for the orbit receives an empty hit region (0, 0).
 func petSummaryLayout(s hudState, finished bool, deltaInput, deltaOutput *int64) (line string, first, last int) {
 	s.State = petActivity(s)
 	width := hudContentWidth(s.Width)
@@ -77,7 +77,7 @@ func petSummaryLayout(s hudState, finished bool, deltaInput, deltaOutput *int64)
 	}
 	phase := petPhase(s.State, s.Planning, s.Confirm, finished)
 	glyph := petGlyph(s.State, s.Planning, s.Confirm, finished, s.Frame)
-	glyphWidth := len(glyph) // all cat frames are printable ASCII
+	glyphWidth := len(glyph) // all orbit frames are printable ASCII
 	if width < glyphWidth {
 		part := shortenLabel(project, width)
 		return strings.Repeat(" ", width-columns(part)) + part, 0, 0
@@ -153,7 +153,7 @@ func petSummaryLayout(s hudState, finished bool, deltaInput, deltaOutput *int64)
 			color = "\x1b[32m"
 		case phase == "error":
 			color = "\x1b[31m"
-		case catIsRunning(phase):
+		case orbitIsMoving(phase):
 			color = "\x1b[36m"
 		}
 		if color != "" {

@@ -10,22 +10,22 @@ func TestPetRunsOnlyWhileTaskIsActive(t *testing.T) {
 		for tick := int64(0); tick < 4; tick++ {
 			a := petGlyph(state, true, false, false, tick)
 			b := petGlyph(state, false, false, false, tick)
-			if a != b || a != runningCat[tick] || len(a) != len(runningCat[0]) {
-				t.Fatalf("%s: unexpected stride %q / %q", state, a, b)
+			if a != b || a != circlingGlyph[tick] || len(a) != len(circlingGlyph[0]) {
+				t.Fatalf("%s: unexpected orbit frame %q / %q", state, a, b)
 			}
 			for _, r := range a {
 				if r < 32 || r > 126 {
-					t.Fatalf("non-ASCII cat: %q", a)
+					t.Fatalf("non-ASCII orbit: %q", a)
 				}
 			}
 			if a == petGlyph(state, false, false, false, tick+1) {
-				t.Fatalf("static active cat: %q", a)
+				t.Fatalf("static active orbit: %q", a)
 			}
 		}
 	}
 	for _, state := range []string{"idle", "error", "unknown", "initializing"} {
-		if petGlyph(state, true, false, false, 0) != restingCat || petGlyph(state, true, false, true, 3) != restingCat {
-			t.Fatalf("unexpected running cat for %q", state)
+		if petGlyph(state, true, false, false, 0) != restingGlyph || petGlyph(state, true, false, true, 3) != restingGlyph {
+			t.Fatalf("unexpected moving orbit for %q", state)
 		}
 	}
 }
@@ -46,7 +46,7 @@ func TestPetSummaryHitAreaAndCompletion(t *testing.T) {
 		t.Fatal(got)
 	}
 	s.Confirm, s.State, s.Lang = false, "idle", "en"
-	if got := renderPetSummary(s, true, &in, &out); !strings.Contains(got, restingCat+" ✓ Done · +1.5k tok · 5h 92% used") {
+	if got := renderPetSummary(s, true, &in, &out); !strings.Contains(got, restingGlyph+" ✓ Done · +1.5k tok · 5h 92% used") {
 		t.Fatal(got)
 	}
 	for s.Width = 1; s.Width <= 140; s.Width++ {
@@ -54,18 +54,18 @@ func TestPetSummaryHitAreaAndCompletion(t *testing.T) {
 		if columns(line) != hudContentWidth(s.Width) {
 			t.Fatalf("width %d: %q", s.Width, line)
 		}
-		if i := strings.Index(line, restingCat); i < 0 {
+		if i := strings.Index(line, restingGlyph); i < 0 {
 			if start != 0 || end != 0 {
-				t.Fatal("invisible cat has a hit region")
+				t.Fatal("invisible orbit has a hit region")
 			}
-		} else if start != columns(line[:i])+1 || end != start+len(restingCat)-1 {
+		} else if start != columns(line[:i])+1 || end != start+len(restingGlyph)-1 {
 			t.Fatalf("incorrect bounds %d..%d: %q", start, end, line)
 		}
 		s.Color = true
 		_, coloredStart, coloredEnd := petSummaryLayout(s, true, &in, &out)
 		s.Color = false
 		if start != coloredStart || end != coloredEnd {
-			t.Fatal("SGR changed cat position")
+			t.Fatal("SGR changed orbit position")
 		}
 	}
 }

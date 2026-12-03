@@ -60,8 +60,8 @@ func TestTmuxOnlySpriteCanSupplyStyles(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	view = tmuxView(petStats{State: "idle"}, time.Unix(600, 0))
 	for _, line := range view[5:] {
-		if len(line) != terminalCatWidth || strings.Contains(line, "#[") {
-			t.Fatalf("monochrome cat must retain all four rows: %q", line)
+		if len(line) != orbitSpriteWidth || strings.Contains(line, "#[") {
+			t.Fatalf("monochrome orbit must retain all four rows: %q", line)
 		}
 	}
 }

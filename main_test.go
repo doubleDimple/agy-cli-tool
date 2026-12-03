@@ -16,7 +16,7 @@ func TestStatusCommandKeepsRightAlignment(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
 	if len(lines) != 5 || !strings.Contains(lines[4], "main") {
-		t.Fatalf("expected the cat and the full status row: %q", lines)
+		t.Fatalf("expected the orbit and the full status row: %q", lines)
 	}
 	for _, line := range lines {
 		if !strings.HasPrefix(line, "  ") || columns(line) != 100-panelMargin {

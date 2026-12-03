@@ -4,5 +4,5 @@
   "displayName": "AGY Orbit HUD",
   "logo": "assets/orbit.svg",
   "version": "0.3.0",
-  "description": "An animated terminal cat for Antigravity CLI. See your project, turn tokens and quota inside agy, with clickable details in tmux."
+  "description": "Project, turn tokens and quota for Antigravity CLI, shown beside an animated orbit in agy's status area, with clickable details in tmux."
 }

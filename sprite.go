@@ -6,143 +6,144 @@ import (
 	"strings"
 )
 
-const terminalCatWidth = 18
+const orbitSpriteWidth = 18
 
 // Two square pixels fit in each terminal cell. Dots leave the terminal's
-// background visible around the ears, under the paws and around the cushion.
-type catPixels [8]string
+// background visible around the planet and between the strokes of the ring.
+type orbitPixels [8]string
 
-var sleepingTabby = catPixels{
-	"..........o....o..",
-	".....iii..op..opo.",
-	"...iososooooosoooi",
-	"..iossoooooosoosoo",
-	"..ioooioosoiicciic",
-	".tioiosccoooocpcci",
-	"ttttoooccccttttttb",
-	"..bbttttttttttbb..",
+// The planet carries a terminal prompt. The back half of the ring is darker
+// and passes behind the planet, the front half crosses over it.
+var restingOrbit = orbitPixels{
+	".......pppo.......",
+	"......pppooobbbbbb",
+	".....ppiooooo....t",
+	"...bbpooioooo...tt",
+	".bb..ooioiiss.ttt.",
+	"bb...ooooostttt...",
+	"tt....tttttt......",
+	".ttttttssss.......",
 }
 
-// The near paws are orange, the far paws russet. The head drops as the
-// front paws land, then lifts as the hind legs push off.
-var gallopingTabby = [...]catPixels{
+// While agy works, a satellite circles the ring: left, front, right, back.
+var circlingOrbit = [...]orbitPixels{
 	{
-		"..........o....o..",
-		"c.........op..opo.",
-		"oc...isssoooosoooi",
-		".oo.ioossotoicoico",
-		"..oiooooottocpccci",
-		"....ooocctccicooci",
-		".ooooss....ss.oooc",
-		"cc..cc......cc....",
+		".......pppo.......",
+		"......pppooobbbbbb",
+		".....ppiooooo....t",
+		"...bbpooioooo...tt",
+		".bb..ooioiiss.ttt.",
+		"bb...ooooostttt...",
+		"cc....tttttt......",
+		".ttttttssss.......",
 	}, {
-		"..c...............",
-		".oo.......o....o..",
-		".o........op..opo.",
-		"..o..isssoooosoooi",
-		"...oioossotoicoico",
-		"...iooooottocpccci",
-		"....soocctccicooci",
-		"....cccc.cc...cc..",
+		".......pppo.......",
+		"......pppooobbbbbb",
+		".....ppiooooo....t",
+		"...bbpooioooo...tt",
+		".bb..ooioiiss.ttt.",
+		"bb...ooooostttt...",
+		"tt....ttcctt......",
+		".ttttttssss.......",
 	}, {
-		"...c......o....o..",
-		"..oo......op..opo.",
-		".oo..isssoooosoooi",
-		".o..ioossotoicoico",
-		"..oiooooottocpccci",
-		"....soooctccicooci",
-		".......ooo.soo....",
-		".........cc.cc....",
+		".......pppo.......",
+		"......pppooobbbbbb",
+		".....ppiooooo...cc",
+		"...bbpooioooo...tt",
+		".bb..ooioiiss.ttt.",
+		"bb...ooooostttt...",
+		"tt....tttttt......",
+		".ttttttssss.......",
 	}, {
-		"..................",
-		"..........o....o..",
-		"c.........op..opo.",
-		"oo...isssoooosoooi",
-		".oooioossotoicoico",
-		"...iooooottocpccci",
-		"....ooocctccicooi.",
-		"..cccc.......ccccc",
+		".......pppo.......",
+		"......pppoooccbbbb",
+		".....ppiooooo....t",
+		"...bbpooioooo...tt",
+		".bb..ooioiiss.ttt.",
+		"bb...ooooostttt...",
+		"tt....tttttt......",
+		".ttttttssss.......",
 	},
 }
 
-var sleepingOutline = [4]string{
-	`        /\_/\`,
-	`   .---( -.- )`,
-	`  (_____)u_u_)`,
-	`  \__________/`,
+var restingOutline = [4]string{
+	`       .--.`,
+	`  .---( >_ )----.`,
+	` (     '--'     )`,
+	`  '------------'`,
 }
 
-var gallopingOutline = [...][4]string{
-	{`         /\_/\`, ` ~\_____( o.o )`, `  /  __  '-^-'`, `_/ _/  \_\  \__`},
-	{`  _`, ` / \_____ /\_/\`, ` \_/  __ ( o.o )`, `   /_/  \_\_^-/'`},
-	{`  __     /\_/\`, ` /  \___( o.o )`, ` \__/  _ '-^-'`, `    \_\ \_\`},
-	{``, `         /\_/\`, ` ~\_____( o.o )`, `_/__/  \__^-\__`},
+var circlingOutline = [...][4]string{
+	{`       .--.`, `  .---( >_ )----.`, ` o     '--'     )`, `  '------------'`},
+	{`       .--.`, `  .---( >_ )----.`, ` (     '--'     )`, `  '-----o------'`},
+	{`       .--.`, `  .---( >_ )----.`, ` (     '--'     o`, `  '------------'`},
+	{`       .--.  o`, `  .---( >_ )----.`, ` (     '--'     )`, `  '------------'`},
 }
 
-// Keep the original tabby's colors, with a second choice from the xterm
-// palette for terminals that advertise 256 colors (including Apple Terminal).
-var tabbyColors = map[byte]struct {
+// Each color has a second choice from the xterm palette for terminals that
+// advertise 256 colors (including Apple Terminal).
+var orbitColors = map[byte]struct {
 	rgb   uint32
 	xterm int
 }{
-	'i': {0x342936, 236}, // outline
-	'o': {0xe8a05e, 215}, // orange fur
-	's': {0xb76c49, 131}, // tabby stripe
-	'c': {0xffdaa1, 223}, // muzzle, belly and paws
-	'p': {0xefaa92, 216}, // inner ear and nose
-	't': {0x619d9a, 73},  // bandana and cushion
-	'b': {0x395b65, 23},  // cushion shadow
+	'i': {0x342936, 236}, // prompt carved into the planet
+	'o': {0xe8a05e, 215}, // planet
+	's': {0xb76c49, 131}, // planet shadow
+	'p': {0xf4c08a, 222}, // planet highlight
+	'c': {0xffdaa1, 223}, // satellite
+	't': {0x619d9a, 73},  // front of the ring
+	'b': {0x395b65, 23},  // back of the ring
 }
 
-type catColorMode int
+type spriteColorMode int
 
 const (
-	catOutline catColorMode = iota
-	catANSI256
-	catTrueColor
-	catTmux
+	spriteOutline spriteColorMode = iota
+	spriteANSI256
+	spriteTrueColor
+	spriteTmux
 )
 
-func terminalCatMode() catColorMode {
+func terminalSpriteMode() spriteColorMode {
 	term := strings.ToLower(os.Getenv("TERM"))
 	// A Linux console or a VT emulation may inherit COLORTERM or WT_SESSION
 	// from a different terminal. Respect the explicitly limited terminal.
 	switch term {
 	case "dumb", "unknown", "ansi", "linux", "xterm-color", "cons25", "wsvt25":
-		return catOutline
+		return spriteOutline
 	}
 	if strings.HasPrefix(term, "vt") || strings.HasSuffix(term, "-16color") || strings.HasSuffix(term, "-8color") {
-		return catOutline
+		return spriteOutline
 	}
 	colorTerm := strings.ToLower(os.Getenv("COLORTERM"))
 	if colorTerm == "truecolor" || colorTerm == "24bit" || strings.Contains(term, "-direct") || os.Getenv("WT_SESSION") != "" {
-		return catTrueColor
+		return spriteTrueColor
 	}
 	if strings.Contains(term, "256color") || os.Getenv("TERM_PROGRAM") == "Apple_Terminal" {
-		return catANSI256
+		return spriteANSI256
 	}
-	return catOutline
+	return spriteOutline
 }
 
-func terminalCat(s hudState) []string { return drawCat(s, terminalCatMode()) }
+func terminalOrbit(s hudState) []string { return drawOrbit(s, terminalSpriteMode()) }
 
-func tmuxCat(s hudState) []string {
-	if terminalCatMode() == catOutline {
-		return drawCat(s, catOutline)
+func tmuxOrbit(s hudState) []string {
+	if terminalSpriteMode() == spriteOutline {
+		return drawOrbit(s, spriteOutline)
 	}
-	return drawCat(s, catTmux)
+	return drawOrbit(s, spriteTmux)
 }
 
-func drawCat(s hudState, mode catColorMode) []string {
-	pixels, outline := sleepingTabby, sleepingOutline
+func drawOrbit(s hudState, mode spriteColorMode) []string {
+	pixels, outline := restingOrbit, restingOutline
 	if petBusy(s) {
-		f := uint64(s.Frame) % uint64(len(gallopingTabby))
-		pixels, outline = gallopingTabby[f], gallopingOutline[f]
+		f := uint64(s.Frame) % uint64(len(circlingOrbit))
+		pixels, outline = circlingOrbit[f], circlingOutline[f]
 	}
 	lines := make([]string, len(outline))
 	for y := range lines {
-		if s.ASCII || !s.Color || mode == catOutline {
-			lines[y] = outline[y] + strings.Repeat(" ", terminalCatWidth-len(outline[y]))
+		if s.ASCII || !s.Color || mode == spriteOutline {
+			lines[y] = outline[y] + strings.Repeat(" ", orbitSpriteWidth-len(outline[y]))
 		} else {
 			lines[y] = drawPixelRow(pixels[2*y], pixels[2*y+1], mode)
 		}
@@ -150,10 +151,10 @@ func drawCat(s hudState, mode catColorMode) []string {
 	return lines
 }
 
-func drawPixelRow(upper, lower string, mode catColorMode) string {
+func drawPixelRow(upper, lower string, mode spriteColorMode) string {
 	var b strings.Builder
 	var oldFG, oldBG byte
-	for x := 0; x < terminalCatWidth; x++ {
+	for x := 0; x < orbitSpriteWidth; x++ {
 		fg, bg, half := upper[x], lower[x], '▀'
 		if fg == '.' {
 			fg, bg, half = bg, '.', '▄'
@@ -162,16 +163,16 @@ func drawPixelRow(upper, lower string, mode catColorMode) string {
 			}
 		}
 		if fg != oldFG || bg != oldBG {
-			if mode == catTmux {
-				fmt.Fprintf(&b, "#[fg=%s,bg=%s]", catTmuxColor(fg), catTmuxColor(bg))
+			if mode == spriteTmux {
+				fmt.Fprintf(&b, "#[fg=%s,bg=%s]", spriteTmuxColor(fg), spriteTmuxColor(bg))
 			} else {
-				fmt.Fprintf(&b, "\x1b[%s;%sm", catSGR(fg, 38, mode), catSGR(bg, 48, mode))
+				fmt.Fprintf(&b, "\x1b[%s;%sm", spriteSGR(fg, 38, mode), spriteSGR(bg, 48, mode))
 			}
 			oldFG, oldBG = fg, bg
 		}
 		b.WriteRune(half)
 	}
-	if mode == catTmux {
+	if mode == spriteTmux {
 		b.WriteString("#[fg=default,bg=default]")
 	} else {
 		b.WriteString("\x1b[0m")
@@ -179,19 +180,19 @@ func drawPixelRow(upper, lower string, mode catColorMode) string {
 	return b.String()
 }
 
-func catTmuxColor(pixel byte) string {
+func spriteTmuxColor(pixel byte) string {
 	if pixel == '.' {
 		return "default"
 	}
-	return fmt.Sprintf("#%06x", tabbyColors[pixel].rgb)
+	return fmt.Sprintf("#%06x", orbitColors[pixel].rgb)
 }
 
-func catSGR(pixel byte, base int, mode catColorMode) string {
+func spriteSGR(pixel byte, base int, mode spriteColorMode) string {
 	if pixel == '.' {
 		return fmt.Sprint(base + 1) // 39 or 49 restores the terminal default
 	}
-	color := tabbyColors[pixel]
-	if mode == catANSI256 {
+	color := orbitColors[pixel]
+	if mode == spriteANSI256 {
 		return fmt.Sprintf("%d;5;%d", base, color.xterm)
 	}
 	rgb := color.rgb
