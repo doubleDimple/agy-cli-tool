@@ -5,8 +5,55 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 )
+
+func TestRetireLegacyPets(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("only macOS had a desktop companion")
+	}
+	root := filepath.Join(t.TempDir(), "pets")
+	if err := retireLegacyPetsIn(root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(root); !os.IsNotExist(err) {
+		t.Fatal("a fresh install created a legacy cache")
+	}
+	const session = "12345"
+	for _, name := range []string{session, "3", "01", "logs"} {
+		if err := os.MkdirAll(filepath.Join(root, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	elsewhere := t.TempDir()
+	sentinel := filepath.Join(elsewhere, "keep")
+	if err := os.WriteFile(sentinel, []byte("untouched"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sentinel, filepath.Join(root, "3", "quit")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(root, "4")); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := retireLegacyPetsIn(root); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if info, err := os.Stat(filepath.Join(root, session, "quit")); err != nil || !info.Mode().IsRegular() {
+		t.Fatal("legacy companion did not receive a quit marker")
+	}
+	for _, dir := range []string{filepath.Join(root, "01"), filepath.Join(root, "logs"), elsewhere} {
+		if _, err := os.Lstat(filepath.Join(dir, "quit")); !os.IsNotExist(err) {
+			t.Fatalf("unrelated directory touched: %s", dir)
+		}
+	}
+	if data, err := os.ReadFile(sentinel); err != nil || string(data) != "untouched" {
+		t.Fatal("existing quit symlink was followed")
+	}
+}
 
 func TestRestoreHUDSettings(t *testing.T) {
 	const command = "'/home/me/.local/bin/agy-hud' status"

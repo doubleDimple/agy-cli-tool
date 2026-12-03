@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -18,16 +19,53 @@ import (
 
 const liveDirEnv = "AGY_HUD_LIVE_DIR"
 
-// The multiplexer owns the last row; agy retains its terminal and input.
-func runLive(args []string) error {
-	tmux, err := selectedLiveTmux(os.Getenv("AGY_HUD_LIVE_BACKEND"))
+func runTerminalSession(command string, args []string) error {
+	tmux, screen, err := terminalBackends(runtime.GOOS, command, os.Getenv("AGY_HUD_LIVE_BACKEND"))
 	if err != nil {
 		return err
 	}
 	agy, err := exec.LookPath("agy")
 	if err != nil {
-		return errors.New("agy-hud live requires agy on PATH")
+		return fmt.Errorf("agy-hud %s requires agy on PATH", command)
 	}
+	if tmux == "" && screen == "" {
+		// The installed agy status callback draws the pet in the native UI.
+		cmd := exec.Command(agy, args...)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		return cmd.Run()
+	}
+	return runLive(agy, tmux, screen, args)
+}
+
+func terminalBackends(platform, command, requested string) (tmux, screen string, err error) {
+	if platform == "windows" {
+		if command == "pet" {
+			return "", "", nil
+		}
+		return "", "", errors.New("agy-hud live requires tmux or GNU Screen on Unix. Use agy-hud pet in a Windows terminal")
+	}
+	tmux, err = selectedLiveTmux(requested)
+	if err != nil {
+		if command == "pet" && requested == "tmux" {
+			return "", "", nil
+		}
+		return "", "", err
+	}
+	if tmux != "" {
+		return tmux, "", nil
+	}
+	screen, err = exec.LookPath("screen")
+	if err != nil {
+		if command == "pet" {
+			return "", "", nil
+		}
+		return "", "", errors.New("agy-hud live requires tmux 3.2 or newer or GNU Screen on PATH. Use agy-hud pet for the native status line")
+	}
+	return "", screen, nil
+}
+
+// The multiplexer reserves the pet's rows. agy retains its terminal and input.
+func runLive(agy, tmux, screen string, args []string) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -54,10 +92,6 @@ func runLive(args []string) error {
 	go relayLiveTitles(titles, os.Stdout)
 	if tmux != "" {
 		return runTmuxLive(tmux, agy, dir, args)
-	}
-	screen, err := exec.LookPath("screen")
-	if err != nil {
-		return errors.New("GNU Screen (screen) is unavailable. Live mode also supports tmux 3.2 or newer")
 	}
 	socketDir := filepath.Join(dir, "socket")
 	if err := os.Mkdir(socketDir, 0700); err != nil {
@@ -244,6 +278,7 @@ func captureLive(in io.Reader, out io.Writer, lang string) error {
 	s.ASCII = os.Getenv("AGY_HUD_ASCII") == "1"
 	// Write the activity before the optional Git lookup for prompt feedback.
 	_ = trackPet(&s, now)
+	s.State = petActivity(s)
 	activity := liveActivity{State: s.State, Planning: s.Planning, Confirm: s.Confirm, DoneUntil: s.DoneUntil}
 	switch s.State {
 	case "thinking", "working", "planning", "tool_use", "idle", "reviewing", "initializing", "authenticating", "error":

@@ -4,13 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -120,7 +116,7 @@ func (r *petRecord) advance(s hudState, now time.Time) {
 func petTerminal() string {
 	// Native hooks are connected to pipes on stdin and stdout.
 	var fields []string
-	for _, key := range []string{"SSH_TTY", "TMUX_PANE", "STY", "WINDOW", "TERM_SESSION_ID", "ITERM_SESSION_ID", "KITTY_WINDOW_ID", "WEZTERM_PANE"} {
+	for _, key := range []string{"SSH_TTY", "TMUX_PANE", "STY", "WINDOW", "TERM_SESSION_ID", "ITERM_SESSION_ID", "KITTY_WINDOW_ID", "WEZTERM_PANE", "WT_SESSION"} {
 		if value := os.Getenv(key); value != "" {
 			fields = append(fields, key+"="+value)
 		}
@@ -128,13 +124,7 @@ func petTerminal() string {
 	if len(fields) > 0 {
 		return strings.Join(fields, "\x00")
 	}
-	// Local terminals normally give each login shell its own POSIX session.
-	// Unlike the direct parent PID this survives intermediate sh -c wrappers.
-	sid, _, errno := syscall.Syscall(syscall.SYS_GETSID, 0, 0, 0)
-	if errno == 0 {
-		return fmt.Sprintf("sid:%d", sid)
-	}
-	return "pid:" + strconv.Itoa(os.Getppid())
+	return platformSessionID()
 }
 
 func petFile(dir, terminal, conversation string) string {
@@ -196,24 +186,12 @@ func trackPetIn(dir, terminal string, s *hudState, now time.Time) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	lock, err := os.Open(dir)
+	// A crashed writer releases its kernel lock automatically.
+	lock, err := lockHUDDirectory(dir, 120*time.Millisecond, 3*time.Millisecond)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	// A crashed writer releases its kernel lock automatically. Keep the UI
-	// responsive if the cache filesystem has a slow writer.
-	deadline := time.Now().Add(120 * time.Millisecond)
-	for {
-		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) || !time.Now().Before(deadline) {
-			return err
-		}
-		time.Sleep(3 * time.Millisecond)
-	}
 	sweepPetRecords(dir, now)
 	path := petFile(dir, terminal, s.ConversationID)
 	record, err := readPetRecord(path, now, petKeepTime)

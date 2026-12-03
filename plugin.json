@@ -3,6 +3,6 @@
   "name": "agy-orbit-hud",
   "displayName": "AGY Orbit HUD",
   "logo": "assets/orbit.svg",
-  "version": "0.2.1",
-  "description": "A terminal cat for Antigravity CLI. It runs during tasks and shows project, token usage and quota when a turn ends or you click it."
+  "version": "0.3.0",
+  "description": "An animated terminal cat for Antigravity CLI. See your project, turn tokens and quota inside agy, with clickable details in tmux."
 }

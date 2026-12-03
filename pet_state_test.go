@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -106,7 +107,7 @@ func TestPetConcurrentSessionsIsolatedAndPrivate(t *testing.T) {
 			if err != nil || strings.Contains(string(b)+path, id) || strings.Contains(string(b), "private-project") {
 				t.Errorf("invalid cache privacy: %q, %v", b, err)
 			}
-			if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0600 {
+			if info, err := os.Stat(path); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) {
 				t.Errorf("record permissions: %v, %v", info, err)
 			}
 		}(session.tty, session.conversation, int64(i+1))

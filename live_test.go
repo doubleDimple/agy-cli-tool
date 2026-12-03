@@ -5,14 +5,21 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
 
+func setTestHome(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+}
+
 func TestLiveSettingsArePrivateAndSessionScoped(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("HOME", dir)
+	setTestHome(t, dir)
 	base := filepath.Join(dir, "original settings.json")
 	original := `{"model":"preferred","statusLine":{"command":"existing"},"title":false}`
 	if err := os.WriteFile(base, []byte(original), 0600); err != nil {
@@ -45,7 +52,7 @@ func TestLiveSettingsArePrivateAndSessionScoped(t *testing.T) {
 		t.Fatalf("incorrect temporary overlay: %s", data)
 	}
 	info, err := os.Stat(args[1])
-	if err != nil || info.Mode().Perm() != 0600 {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) {
 		t.Fatalf("private config permissions: %v %v", info, err)
 	}
 	unchanged, err := os.ReadFile(base)
@@ -55,7 +62,7 @@ func TestLiveSettingsArePrivateAndSessionScoped(t *testing.T) {
 }
 
 func TestHUDArgsRespectEndOfFlags(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setTestHome(t, t.TempDir())
 	tail := []string{"--continue", "--", "--settings", "/nonexistent/private/file", "--settings=literal", "", "a b"}
 	input := append([]string{"--settings={\"model\":\"local\"}"}, tail...)
 	for _, mode := range []string{"live-capture", "status"} {
@@ -81,7 +88,7 @@ func TestHUDArgsRespectEndOfFlags(t *testing.T) {
 
 func TestHUDArgsStackWithNativeStatusAndPreserveLayout(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 	dir := filepath.Join(home, ".gemini", "antigravity-cli")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -119,7 +126,7 @@ func TestHUDArgsStackWithNativeStatusAndPreserveLayout(t *testing.T) {
 func TestLiveCaptureDiscardsUnrelatedPayload(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(liveDirEnv, dir)
-	t.Setenv("HOME", dir)
+	setTestHome(t, dir)
 	t.Setenv("XDG_CACHE_HOME", dir)
 	t.Setenv("XDG_STATE_HOME", dir)
 	sample := `{"agent_state":"working","terminal_width":80,"tool_confirmation_pending":true,"workspace":{"project_dir":"demo"},"transcript_path":"SECRET-PATH","email":"private@example.test"}`
@@ -172,6 +179,9 @@ func TestLiveBackendChoice(t *testing.T) {
 	if _, err := selectedLiveTmux("invalid"); err == nil {
 		t.Fatal("invalid backend accepted")
 	}
+	if runtime.GOOS == "windows" {
+		return // The installed tmux fixture below runs a POSIX shell script.
+	}
 	exe := filepath.Join(bin, "tmux")
 	if err := os.WriteFile(exe, []byte("#!/bin/sh\nprintf 'tmux 3.4\\n'\n"), 0755); err != nil {
 		t.Fatal(err)
@@ -183,5 +193,38 @@ func TestLiveBackendChoice(t *testing.T) {
 	}
 	if got, err := selectedLiveTmux("screen"); got != "" || err != nil {
 		t.Fatal("explicit Screen must take precedence over installed tmux")
+	}
+}
+
+func TestTerminalSessionWithoutMultiplexer(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	for _, platform := range []string{"darwin", "linux", "windows"} {
+		tmux, screen, err := terminalBackends(platform, "pet", "auto")
+		if err != nil || tmux != "" || screen != "" {
+			t.Fatalf("%s native pet: %q %q %v", platform, tmux, screen, err)
+		}
+		if _, _, err := terminalBackends(platform, "live", "auto"); err == nil {
+			t.Fatalf("%s live accepted an unavailable backend", platform)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	// A direct launch must preserve positional arguments, including a
+	// literal settings flag after "--", without creating a live session.
+	t.Setenv("AGY_HUD_LIVE_BACKEND", "auto")
+	t.Setenv("AGY_HUD_ARGS_FILE", filepath.Join(dir, "args"))
+	t.Setenv(liveDirEnv, "")
+	fake := "#!/bin/sh\n[ -z \"$AGY_HUD_LIVE_DIR\" ] || exit 2\nprintf '<%s>\\n' \"$@\" > \"$AGY_HUD_ARGS_FILE\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "agy"), []byte(fake), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := runTerminalSession("pet", []string{"--resume", "", "--", "--settings", "two words"}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "args"))
+	if err != nil || string(data) != "<--resume>\n<>\n<-->\n<--settings>\n<two words>\n" {
+		t.Fatalf("incorrect agy arguments: %q, %v", data, err)
 	}
 }

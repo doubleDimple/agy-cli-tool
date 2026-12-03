@@ -8,8 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -46,15 +46,14 @@ func manageInstallation(action string) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	// A directory lock serializes concurrent installers without a stale lock file.
-	handle, err := os.Open(dir)
+	handle, err := lockHUDDirectory(dir, 2*time.Second, 20*time.Millisecond)
 	if err != nil {
+		if lockContended(err) {
+			return fmt.Errorf(hudText(lang, "another AGY HUD install or uninstall is running; try again shortly", "另一个 AGY HUD 安装或卸载正在进行，请稍后重试"))
+		}
 		return err
 	}
 	defer handle.Close()
-	if err := lockInstallation(handle); err != nil {
-		return err
-	}
 	settings := filepath.Join(dir, "settings.json")
 	if info, err := os.Lstat(settings); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		settings, err = filepath.EvalSymlinks(settings)
@@ -78,15 +77,30 @@ func manageInstallation(action string) error {
 			return fmt.Errorf(hudText(lang, "invalid installation backup at %s", "安装备份格式有误，请检查 %s"), receiptPath)
 		}
 	}
-	bin := filepath.Join(home, ".local", "bin", "agy-hud")
+	bin := filepath.Join(home, ".local", "bin", hudExecutableName)
 	commands := map[string]string{
-		"statusLine": shellPath(bin) + " status",
-		"title":      shellPath(bin) + " title",
+		"statusLine": installedCommand(bin, "status"),
+		"title":      installedCommand(bin, "title"),
 	}
 	if action == "uninstall" {
 		if !hasReceipt {
 			fmt.Println(hudText(lang, "No AGY HUD installation record found.", "未找到 AGY HUD 安装记录。"))
 			return nil
+		}
+		if runtime.GOOS == "windows" {
+			// Windows keeps a running .exe mapped. Check before editing the
+			// settings so a retry from the source checkout has a clean start.
+			self, err := os.Executable()
+			if err != nil {
+				return err
+			}
+			selfInfo, err := os.Stat(self)
+			if err != nil {
+				return err
+			}
+			if target, err := os.Stat(bin); err == nil && os.SameFile(selfInfo, target) {
+				return fmt.Errorf(hudText(lang, "run go run . uninstall in the source checkout to remove the installed .exe", "请在源码目录运行 go run . uninstall，以卸载已安装的 .exe"))
+			}
 		}
 		changed := false
 		for key, command := range commands {
@@ -107,7 +121,9 @@ func manageInstallation(action string) error {
 		if err := removeHUDBinary(bin, receipt); err != nil {
 			return err
 		}
-		stopDesktopPets()
+		if err := retireLegacyDesktopPets(); err != nil {
+			return err
+		}
 		if err := os.Remove(receiptPath); err != nil {
 			return err
 		}
@@ -142,9 +158,6 @@ func manageInstallation(action string) error {
 			}
 		}
 	}
-	if err := prepareDesktopPet(); err != nil {
-		fmt.Fprintln(os.Stderr, hudText(lang, "Installed features will use the terminal cat until the macOS companion can be built.", "当前将使用终端小猫。安装 macOS 命令行开发工具后可启用可点击小猫。"), err)
-	}
 	// Journal both executable digests before replacement so either setup or
 	// uninstall can recover even if the process stops between atomic writes.
 	saveReceipt := receipt.BinaryDigest != digest || receipt.NativeRow == nil
@@ -170,11 +183,10 @@ func manageInstallation(action string) error {
 		if err := writeAtomic(bin, image, 0755); err != nil {
 			return err
 		}
-		// An older helper used window-level placement and kept running after
-		// a binary upgrade. Retire it even if its agy session stays open.
-		if installed != "" {
-			stopDesktopPets()
-		}
+	}
+	// Also run when retrying an upgrade interrupted just after binary replacement.
+	if err := retireLegacyDesktopPets(); err != nil {
+		return err
 	}
 	finishReceipt := !receipt.Configured || !receipt.NativeRow.Configured || receipt.PreviousDigest != ""
 	changed := !receipt.Configured
@@ -208,17 +220,14 @@ func manageInstallation(action string) error {
 	return nil
 }
 
-func lockInstallation(dir *os.File) error {
-	deadline := time.Now().Add(2 * time.Second)
+func lockHUDDirectory(dir string, timeout, interval time.Duration) (*os.File, error) {
+	deadline := time.Now().Add(timeout)
 	for {
-		err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err != syscall.EWOULDBLOCK {
-			return err
+		file, err := tryHUDDirectoryLock(dir)
+		if err == nil || !lockContended(err) || !time.Now().Before(deadline) {
+			return file, err
 		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf(hudText(effectiveLanguage(), "another AGY HUD install or uninstall is running; try again shortly", "另一个 AGY HUD 安装或卸载正在进行，请稍后重试"))
-		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(interval)
 	}
 }
 

@@ -30,7 +30,7 @@ func findLiveTmux() string {
 }
 
 func writeTmuxSnapshot(dir string, s hudState) error {
-	data, err := json.Marshal(desktopData(s))
+	data, err := json.Marshal(statsForPet(s))
 	if err != nil {
 		return err
 	}
@@ -44,14 +44,14 @@ set -g prefix None
 set -g status-position bottom
 set -g status-style default
 set -g status-interval 0
+set -g status 4
 set -g @orbit_open 0
-set-environment -gh ORBIT_CAT '[__=^.^=__]'
-set -g status-format[0] '#[align=right]#{?@orbit_open,#{ORBIT_LINE0},#{ORBIT_RECEIPT}}#[range=right]#{?@orbit_open,,#{ORBIT_CAT}}#[norange]'
-set -g status-format[1] '#[align=right]#{ORBIT_LINE1}'
-set -g status-format[2] '#[align=right]#{ORBIT_LINE2}'
-set -g status-format[3] '#[align=right]#{ORBIT_LINE3}'
-set -g status-format[4] '#[align=right,range=right]#{ORBIT_CAT}#[norange]'
-bind-key -T root MouseUp1StatusRight if-shell -F '#{@orbit_open}' { set -g @orbit_open 0 ; set -g status 1 } { set -g @orbit_open 1 ; set -g status 5 }
+set -g status-format[0] '#[align=right]#{?@orbit_open,#{ORBIT_LINE0},#[range=right]#{ORBIT_CAT0}#[norange]}'
+set -g status-format[1] '#[align=right]#{?@orbit_open,#{ORBIT_LINE1}  ,}#[range=right]#{?@orbit_open,#{ORBIT_CAT0},#{ORBIT_CAT1}}#[norange]'
+set -g status-format[2] '#[align=right]#{?@orbit_open,#{ORBIT_LINE2}  ,}#[range=right]#{?@orbit_open,#{ORBIT_CAT1},#{ORBIT_CAT2}}#[norange]'
+set -g status-format[3] '#[align=right]#{?@orbit_open,#{ORBIT_LINE3}  ,#{ORBIT_RECEIPT}}#[range=right]#{?@orbit_open,#{ORBIT_CAT2},#{ORBIT_CAT3}}#[norange]'
+set -g status-format[4] '#[align=right,range=right]#{ORBIT_CAT3}#[norange]'
+bind-key -T root MouseUp1StatusRight if-shell -F '#{@orbit_open}' { set -g @orbit_open 0 ; set -g status 4 } { set -g @orbit_open 1 ; set -g status 5 }
 `
 
 func runTmuxLive(tmux, agy, dir string, args []string) error {
@@ -102,9 +102,9 @@ func runTmuxLive(tmux, agy, dir string, args []string) error {
 	return err
 }
 
-var tmuxFields = [...]string{"LINE0", "LINE1", "LINE2", "LINE3", "RECEIPT", "CAT"}
+var tmuxFields = [...]string{"LINE0", "LINE1", "LINE2", "LINE3", "RECEIPT", "CAT0", "CAT1", "CAT2", "CAT3"}
 
-func tmuxView(s desktopSnapshot, now time.Time) [6]string {
+func tmuxView(s petStats, now time.Time) [len(tmuxFields)]string {
 	tr := func(en, zh string) string { return hudText(s.Lang, en, zh) }
 	number := func(n *int64) string {
 		if n == nil {
@@ -112,7 +112,8 @@ func tmuxView(s desktopSnapshot, now time.Time) [6]string {
 		}
 		return strconv.FormatInt(*n, 10)
 	}
-	h := hudState{Lang: s.Lang, State: s.State, Confirm: s.Confirm, Planning: s.Planning}
+	h := hudState{Lang: s.Lang, State: s.State, Confirm: s.Confirm, Planning: s.Planning,
+		ASCII: os.Getenv("AGY_HUD_ASCII") == "1", Color: useColor(), Frame: now.UnixNano() / int64(250*time.Millisecond)}
 	finished := now.Unix() < s.DoneUntil
 	phase := petPhase(s.State, s.Planning, s.Confirm, finished)
 	header := []string{petLabel(h, phase, false)}
@@ -140,7 +141,6 @@ func tmuxView(s desktopSnapshot, now time.Time) [6]string {
 	if quota == "" {
 		quota = "—"
 	}
-	cat := petGlyph(s.State, s.Planning, s.Confirm, finished, now.UnixNano()/int64(250*time.Millisecond))
 	receipt := ""
 	if finished {
 		receipt = tr("Done ", "完成 ") + "↑" + number(s.TurnInput) + " ↓" + number(s.TurnOutput) + " · " + quota
@@ -148,23 +148,33 @@ func tmuxView(s desktopSnapshot, now time.Time) [6]string {
 		if width <= 0 {
 			width = 80
 		}
-		receipt = shortenLabel(receipt, width-len(cat)-3) + "  "
+		receipt = shortenLabel(receipt, width-terminalCatWidth-2)
 	} else if s.Confirm {
-		receipt = "[!] "
+		receipt = "[!]"
 	}
-	return [6]string{strings.Join(header, "  ·  "), counts, tr("Quota ", "额度 ") + quota,
-		strings.Join(counters, "  ·  "), receipt, cat}
+	view := [len(tmuxFields)]string{strings.Join(header, "  ·  "), counts, tr("Quota ", "额度 ") + quota,
+		strings.Join(counters, "  ·  "), receipt}
+	// Only the generated sprite contains tmux styles. Keep repository,
+	// model, and quota text literal even when a name contains "#[...]".
+	for i := 0; i < 5; i++ {
+		view[i] = strings.ReplaceAll(cleanLabel(view[i]), "#", "##")
+	}
+	if view[4] != "" {
+		view[4] += "  "
+	}
+	copy(view[5:], tmuxCat(h))
+	return view
 }
 
 func updateTmuxPet(ctx context.Context, tmux, socket, dir string) {
-	var last [6]string
+	var last [len(tmuxFields)]string
 	var raw []byte
-	s := desktopSnapshot{State: "initializing", Lang: effectiveLanguage()}
+	s := petStats{State: "initializing", Lang: effectiveLanguage()}
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		if data, err := os.ReadFile(filepath.Join(dir, "tmux-view.json")); err == nil && !bytes.Equal(raw, data) {
-			var next desktopSnapshot
+			var next petStats
 			if json.Unmarshal(data, &next) == nil {
 				s, raw = next, data
 			}
@@ -173,15 +183,9 @@ func updateTmuxPet(ctx context.Context, tmux, socket, dir string) {
 		var commands strings.Builder
 		for i, text := range view {
 			if text != last[i] {
-				// tmux interprets terminal styles after format expansion.
-				// Escape its '#' introducer and quote data as one config word.
-				literal := strings.ReplaceAll(cleanLabel(text), "#", "##")
-				if i == 4 && literal != "" {
-					literal += "  "
-				}
 				// Hidden variables stay in the private server; writing a user
 				// option on every frame would redraw all panes over SSH.
-				fmt.Fprintf(&commands, "set-environment -gh ORBIT_%s %s\n", tmuxFields[i], shellPath(literal))
+				fmt.Fprintf(&commands, "set-environment -gh ORBIT_%s %s\n", tmuxFields[i], shellPath(text))
 			}
 		}
 		if commands.Len() > 0 {
