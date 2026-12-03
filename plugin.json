@@ -1,0 +1,8 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "agy-orbit-hud",
+  "displayName": "AGY Orbit HUD",
+  "logo": "assets/orbit.svg",
+  "version": "0.1.0",
+  "description": "Show agent activity, token use and quota in the Antigravity CLI status line and terminal title."
+}
