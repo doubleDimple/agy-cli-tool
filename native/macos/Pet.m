@@ -4,6 +4,9 @@
 #import <sys/file.h>
 #import <fcntl.h>
 #import <unistd.h>
+#import <libproc.h>
+#import "PetWindowImage.h"
+#import "PetAnchor.h"
 
 static const unsigned ink = 0x342936, fur = 0xe8a05e, cream = 0xffdaa1,
     stripe = 0xb76c49, teal = 0x619d9a, bed = 0x395b65, furShadow = 0x59404b;
@@ -131,25 +134,6 @@ static BOOL emptyPetPixel(NSRect frame, int image) {
     return pixels[image] && CFDataGetBytePtr(pixels[image])[(y*spriteW+x)*4+3] == 0;
 }
 
-// The outer window includes its title bar and padding. Dividing its height by
-// the PTY's row count therefore gives a conservative upper bound on cell height.
-static NSRect anchoredCatFrame(NSRect terminal, NSDictionary *state) {
-    id rows = state[@"terminal_rows"], cols = state[@"terminal_width"];
-    CGFloat rowHeight = 22;
-    if ([rows isKindOfClass:NSNumber.class] && [rows integerValue] > 0 && [rows integerValue] <= 4096) {
-        rowHeight = NSHeight(terminal) / [rows doubleValue];
-    } else if ([cols isKindOfClass:NSNumber.class] && [cols integerValue] > 0 && [cols integerValue] <= 4096) {
-        rowHeight = MAX(rowHeight, 2.4 * NSWidth(terminal) / [cols doubleValue]);
-    }
-    // Preserve the input footer, agy's built-in status and the HUD's own row.
-    CGFloat floor = ceil(3 * rowHeight) + 5;
-    CGFloat available = NSHeight(terminal) - floor - 5;
-    int scale = available >= 2*spriteH ? 2 : (available >= spriteH ? 1 : 0);
-    if (!scale || NSWidth(terminal) < scale*spriteW+10) return NSZeroRect;
-    return NSMakeRect(NSMaxX(terminal)-5-scale*spriteW, NSMinY(terminal)+floor,
-                      scale*spriteW, scale*spriteH);
-}
-
 static NSString *textField(NSDictionary *s, NSString *key) {
     id v = s[key];
     if (![v isKindOfClass:NSString.class]) return @"";
@@ -193,8 +177,6 @@ static NSString *number(NSDictionary *s, NSString *key) {
     return [NSNumberFormatter localizedStringFromNumber:v numberStyle:NSNumberFormatterDecimalStyle];
 }
 
-// No window capture or accessibility APIs are needed. On systems that hide
-// other apps' window titles the PID, window number and bounds still suffice.
 static BOOL terminalApp(NSRunningApplication *app) {
     NSArray *ids = @[@"com.apple.terminal", @"com.googlecode.iterm2", @"com.termius.mac",
         @"dev.warp.warp-stable", @"dev.warp.warp-preview", @"com.github.wez.wezterm",
@@ -317,8 +299,8 @@ static PetPanel *makePanel(PetView *view) {
          styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel
          backing:NSBackingStoreBuffered defer:NO];
     w.opaque = NO; w.backgroundColor = NSColor.clearColor; w.hasShadow = view.bubble;
-    w.hidesOnDeactivate = NO; w.level = NSFloatingWindowLevel; w.releasedWhenClosed = NO;
-    w.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle;
+    w.hidesOnDeactivate = NO; w.level = NSNormalWindowLevel; w.releasedWhenClosed = NO;
+    w.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle;
     w.contentView = view;
     return w;
 }
@@ -327,8 +309,10 @@ static PetPanel *makePanel(PetView *view) {
 @property(nonatomic, copy) NSString *path;
 @property(nonatomic, copy) NSString *quitPath;
 @property(nonatomic) pid_t owner, terminal, firstFront;
-@property(nonatomic) NSInteger requested;
 @property(nonatomic) CGWindowID bound;
+@property(nonatomic, strong) PetWindowImage *reader;
+@property(nonatomic) NSUInteger generation;
+@property(nonatomic) double verifiedAt;
 @property(nonatomic, strong) PetView *cat, *bubble;
 @property(nonatomic, strong) PetPanel *catPanel, *infoPanel;
 @property(nonatomic, copy) NSDictionary *state;
@@ -354,6 +338,7 @@ static PetPanel *makePanel(PetView *view) {
 }
 - (void)start {
     self.firstFront = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+    self.reader = [PetWindowImage new];
     self.cat = [[PetView alloc] initWithFrame:NSMakeRect(0,0,94,56)];
     self.bubble = [[PetView alloc] initWithFrame:NSMakeRect(0,0,296,94)];
     self.bubble.bubble = YES;
@@ -367,7 +352,7 @@ static PetPanel *makePanel(PetView *view) {
     NSTimer *timer = [NSTimer timerWithTimeInterval:0.125 repeats:YES block:^(__unused NSTimer *timer){ [weakSelf step]; }];
     [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
 }
-- (void)appChanged:(NSNotification *)note { [self updateWindows]; }
+- (void)appChanged:(NSNotification *)note { [self hide]; [self updateWindows]; }
 - (void)step {
     if ((kill(self.owner,0) && errno == ESRCH) || [NSFileManager.defaultManager fileExistsAtPath:self.quitPath]) {
         [NSApp terminate:nil]; return;
@@ -394,54 +379,69 @@ static PetPanel *makePanel(PetView *view) {
     }
 }
 - (void)hide {
+    self.generation++;
+    self.verifiedAt = 0;
     [self.catPanel orderOut:nil]; [self.infoPanel orderOut:nil];
     if (self.advertised) { clearVisible(); self.advertised = NO; }
 }
-- (void)updateWindows {
+// A stopped/background agy can leave its last status line in scrollback.
+// Only its terminal's foreground process group can own a visible companion.
+- (BOOL)ownerInForeground {
+    struct proc_bsdinfo info = {0};
+    return proc_pidinfo(self.owner, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) == sizeof(info)
+        && info.pbi_pgid && info.e_tpgid == info.pbi_pgid;
+}
+
+- (NSDictionary *)targetWindow {
     NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
-    pid_t front = app.processIdentifier, terminal = self.terminal;
-    if (!terminal && terminalApp(app)) terminal = front;
-    if (!self.state || !terminal || (front != terminal && front != getpid())) { [self hide]; return; }
+    pid_t terminal = self.terminal ?: self.firstFront;
+    if (app.processIdentifier != terminal || !terminalApp(app) || ![self ownerInForeground]) return nil;
     NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
-    NSMutableArray<NSDictionary *> *candidates = [NSMutableArray array];
     for (NSDictionary *w in windows) {
         if ([w[(id)kCGWindowOwnerPID] intValue] != terminal || [w[(id)kCGWindowLayer] intValue] != 0) continue;
+        // Do not skip over a frontmost, unrelated window to reach an agy behind it.
+        CGWindowID window = [w[(id)kCGWindowNumber] unsignedIntValue];
+        if (self.bound && self.bound != window) return nil;
         CGRect r;
-        if (CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)w[(id)kCGWindowBounds], &r) && r.size.width>=180 && r.size.height>=100) [candidates addObject:w];
+        return CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)w[(id)kCGWindowBounds], &r)
+            && r.size.width >= 180 && r.size.height >= 100 ? w : nil;
     }
-    if (!candidates.count) { [self hide]; return; }
-    NSDictionary *top = candidates.firstObject;
-    if (!self.bound) {
-        if (self.requested>0) self.bound=(CGWindowID)self.requested;
-        else if ((self.terminal || front == self.firstFront) && (self.requested<0 || candidates.count==1))
-            self.bound=[top[(id)kCGWindowNumber] unsignedIntValue];
-        else {
-            NSString *project = textField(self.state, @"project");
-            NSDictionary *match = nil;
-            for (NSDictionary *w in candidates) {
-                NSString *name = w[(id)kCGWindowName];
-                if (project.length && [name isKindOfClass:NSString.class] && [name containsString:project]) {
-                    if (match) { match = nil; break; }
-                    match = w;
-                }
-            }
-            self.bound = [match[(id)kCGWindowNumber] unsignedIntValue];
-        }
-    }
-    if (!self.bound || [top[(id)kCGWindowNumber] unsignedIntValue] != self.bound) { [self hide]; return; }
-    self.terminal = terminal;
+    return nil;
+}
+- (void)updateWindows {
+    NSDictionary *top = [self targetWindow];
+    NSArray *marker = self.state[@"marker"];
     CGRect cg;
-    if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)top[(id)kCGWindowBounds], &cg)) { [self hide]; return; }
+    if (!top || ![marker isKindOfClass:NSArray.class] || marker.count != 4 ||
+        !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)top[(id)kCGWindowBounds], &cg)) { [self hide]; return; }
     NSScreen *primary = NSScreen.screens.firstObject;
     if (!primary) { [self hide]; return; }
     NSRect terminalRect = NSMakeRect(cg.origin.x,NSMaxY(primary.frame)-CGRectGetMaxY(cg),cg.size.width,cg.size.height);
-    NSRect catRect = anchoredCatFrame(terminalRect,self.state);
-    if (NSIsEmptyRect(catRect)) { [self hide]; return; }
+    CGWindowID window = [top[(id)kCGWindowNumber] unsignedIntValue];
+    if (self.verifiedAt && NSProcessInfo.processInfo.systemUptime-self.verifiedAt > .7) [self hide];
+    NSUInteger generation = self.generation;
+    [self.reader inspectWindow:window frame:cg callback:^(CGImageRef image) {
+        if (generation != self.generation) return;
+        if (!image || ![marker isEqual:self.state[@"marker"]]) { [self hide]; return; }
+        NSDictionary *current = [self targetWindow];
+        if ([current[(id)kCGWindowNumber] unsignedIntValue] != window ||
+            ![current[(id)kCGWindowBounds] isEqual:top[(id)kCGWindowBounds]]) { [self hide]; return; }
+        NSRect catRect = findPromptCatFrame(image, terminalRect, self.state);
+        if (NSIsEmptyRect(catRect)) { [self hide]; return; }
+        self.bound = window;
+        self.verifiedAt = NSProcessInfo.processInfo.systemUptime;
+        [self showCat:catRect inTerminal:terminalRect];
+    }];
+}
+- (void)showCat:(NSRect)catRect inTerminal:(NSRect)terminalRect {
     BOOL changed = active(phase(self.cat.state)) != active(phase(self.state));
     self.cat.state = self.state;
     if (!NSEqualRects(catRect,self.catPanel.frame)) [self.catPanel setFrame:catRect display:YES];
     if (changed) [self.cat setNeedsDisplay:YES];
-    if (!self.catPanel.visible) [self.catPanel orderFrontRegardless];
+    // The target's CGWindowID belongs to another process. Raise our
+    // nonactivating panel at normal window level only after a fresh match.
+    if (!self.catPanel.visible || !(self.catPanel.occlusionState & NSWindowOcclusionStateVisible))
+        [self.catPanel orderFrontRegardless];
     if (!self.advertised) {
         int fd = open(visiblePath, O_WRONLY|O_CREAT|O_NOFOLLOW|O_CLOEXEC, 0600);
         if (fd >= 0) { close(fd); self.advertised = YES; }
@@ -450,19 +450,26 @@ static PetPanel *makePanel(PetView *view) {
     self.bubble.state=self.state; self.bubble.details=self.expanded;
     CGFloat infoW = MIN(320, NSWidth(terminalRect)-10), infoH = infoHeight(self.state,self.expanded);
     NSRect infoRect = NSMakeRect(NSMaxX(catRect)-infoW,NSMaxY(catRect)+2,infoW,infoH);
+    if (NSMaxY(infoRect) > NSMaxY(terminalRect)-4) {
+        infoRect.origin.x = MAX(NSMinX(terminalRect)+4, NSMinX(catRect)-infoW-4);
+        infoRect.origin.y = MAX(NSMinY(terminalRect)+4, NSMaxY(terminalRect)-infoH-4);
+    }
     [self.infoPanel setFrame:infoRect display:YES]; [self.bubble setNeedsDisplay:YES];
-    [self.infoPanel orderFrontRegardless];
+    if (!self.infoPanel.visible || !(self.infoPanel.occlusionState & NSWindowOcclusionStateVisible))
+        [self.infoPanel orderWindow:NSWindowAbove relativeTo:self.catPanel.windowNumber];
 }
 @end
 
 int main(int argc, const char **argv) {
     @autoreleasepool {
+        if (argc == 2 && strcmp(argv[1],"--request-window-access") == 0) {
+            return requestPetScreenAccess() ? 0 : 1;
+        }
         NSMutableDictionary *a = [NSMutableDictionary dictionary];
         for (int i=1;i+1<argc;i+=2) a[@(argv[i])]=@(argv[i+1]);
         __attribute__((objc_precise_lifetime)) PetController *controller=[PetController new];
         controller.path=a[@"--state"];
         controller.owner=[a[@"--pid"] intValue]; controller.terminal=[a[@"--terminal"] intValue];
-        controller.requested=[a[@"--window"] integerValue];
         if (!controller.path.length || controller.owner<=1 || controller.terminal<0 || controller.terminal==1) return 2;
         NSString *dir = controller.path.stringByDeletingLastPathComponent;
         int lock = open([dir stringByAppendingPathComponent:@"pet.lock"].fileSystemRepresentation,

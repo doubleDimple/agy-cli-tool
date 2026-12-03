@@ -1,6 +1,6 @@
 # AGY Orbit HUD
 
-给 Antigravity CLI（`agy`）加一只终端小猫。它平时窝在本地 Mac 终端窗口的右下角，agent 开始工作就跑起来。一轮结束后，猫窝上方短暂显示本轮用了多少 token、当前模型的额度用了多少。Linux 和 SSH 会话可以在终端最底行显示字符小猫。
+给 Antigravity CLI（`agy`）加一只终端小猫。Mac 上的像素猫蹲在输入框上边线的右端，对话变长时跟着输入区移动。agent 工作时它会跑起来，一轮结束后短暂显示本轮 token 和当前模型额度。Linux 和 SSH 会话可以在终端最底行显示字符小猫。
 
 agy 自己的模式、模型和推理强度行（如 `auto · Gemini 4 Neon · high`）继续由 agy 绘制，切换模型或模式时也随它更新。HUD 使用 `statusLine.stack_with_default` 将项目信息放在原生行下方。[agy 状态栏配置](https://antigravity.google/docs/cli/statusline/)
 
@@ -14,17 +14,20 @@ agy 自己的模式、模型和推理强度行（如 `auto · Gemini 4 Neon · h
 git clone https://github.com/doubleDimple/agy-cli-tool.git
 cd agy-cli-tool
 ./install.sh
-agy
 ```
 
 已克隆过仓库或正在使用旧版 HUD 时，在原仓库目录运行 `git pull --ff-only` 和 `./install.sh` 即可升级。进入你要工作的项目目录，再启动新的 agy 会话，状态栏便会显示那个项目的名称。
 
-在新的交互会话中，HUD 会尝试把小猫附在当前活动的终端窗口。如果开了多个终端窗口，或由脚本间接启动 agy 后没有看到小猫，可在目标窗口执行以下命令。
+**启用可点击的像素猫**：在你平时运行 agy 的 Mac 本地终端（例如 Termius 的 Local Terminal）执行以下命令一次。按 macOS 提示允许「屏幕录制」，如果系统提示重开终端，重开后进入你的项目运行 `agy`。
 
 ```sh
-~/.local/bin/agy-hud pet
+~/.local/bin/agy-hud pet-access
+agy
 ```
 
+启用后，插件会在项目状态行左侧画四个属于这次 agy 会话的色块。它在本机内存中取样前台终端窗口，通过色块和输入框边线定位，图像使用后立即释放。切到同一 Termius 窗口的其他标签页、其他窗口或其他应用时，猫和用量面板会一起隐藏。回到原标签页并看到标记后，小猫重新出现。
+
+默认使用 agy 状态行内的字符猫。要恢复这种显示并停止窗口取样，可运行 `~/.local/bin/agy-hud pet-access off`。像素定位支持真彩和 256 色，SSH、低色彩模式和很窄的终端会使用字符猫。
 - **空闲时**小猫待在固定的猫窝里。思考、规划、调用工具、审阅和等待确认时，小猫会跑动。只要还有后台任务或子代理在运行，它就会继续跑。
 - **一轮完成时**弹出用量摘要，显示本轮输入与输出 token 的增量，以及当前模型的额度。约六秒后摘要自动收起。开始下一轮时也会收起。计数缺失或回退的方向显示 `—`。
 - **单击小猫**可展开详情，查看项目、Git 分支、当前模型、会话累计输入与输出 token、模型额度和重置时间。摘要自动收起后，仍可点开查看刚完成一轮的用量，直到下一轮开始。再单击一次收起。

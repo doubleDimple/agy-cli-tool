@@ -170,6 +170,11 @@ func manageInstallation(action string) error {
 		if err := writeAtomic(bin, image, 0755); err != nil {
 			return err
 		}
+		// An older helper used window-level placement and kept running after
+		// a binary upgrade. Retire it even if its agy session stays open.
+		if installed != "" {
+			stopDesktopPets()
+		}
 	}
 	finishReceipt := !receipt.Configured || !receipt.NativeRow.Configured || receipt.PreviousDigest != ""
 	changed := !receipt.Configured
