@@ -18,6 +18,9 @@ func TestRestoreHUDSettings(t *testing.T) {
 		{"earlier command and later layout", `{"command":"old","padding":1}`, `{"type":"command","enabled":true,"command":"'/home/me/.local/bin/agy-hud' status","padding":3}`, `{"command":"old","padding":3}`},
 		{"user paused", `{"command":"old","enabled":true}`, `{"enabled":false,"command":"'/home/me/.local/bin/agy-hud' status"}`, `{"command":"old","enabled":false}`},
 		{"user replaced command", `{"command":"old"}`, `{"command":"new","enabled":true}`, `{"command":"new","enabled":true}`},
+		{"stack enabled by installer", "", `{"command":"'/home/me/.local/bin/agy-hud' status","stack_with_default":true}`, ""},
+		{"restore original layout", `{"command":"old","stack_with_default":false}`, `{"command":"'/home/me/.local/bin/agy-hud' status","stack_with_default":true}`, `{"command":"old","stack_with_default":false}`},
+		{"user changed stacking after install", "", `{"command":"'/home/me/.local/bin/agy-hud' status","stack_with_default":false}`, `{"stack_with_default":false}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -26,7 +29,8 @@ func TestRestoreHUDSettings(t *testing.T) {
 				before = json.RawMessage(tc.original)
 			}
 			obj := settingsObject{"statusLine": json.RawMessage(tc.current)}
-			restoreHUDSetting(obj, "statusLine", command, before)
+			layout := &nativeLayout{Original: hudFields(before)["stack_with_default"]}
+			restoreHUDSetting(obj, "statusLine", command, before, layout)
 			var got, want interface{}
 			if raw, exists := obj["statusLine"]; exists {
 				if err := json.Unmarshal(raw, &got); err != nil {
@@ -42,6 +46,31 @@ func TestRestoreHUDSettings(t *testing.T) {
 				t.Errorf("got %v, want %v", got, want)
 			}
 		})
+	}
+}
+
+func TestNativeRowUpgradeOnlyChangesOwnedCommand(t *testing.T) {
+	current := settingsObject{"statusLine": json.RawMessage(`{"command":"hud status","enabled":false,"padding":1}`)}
+	if !stackWithNativeRow(current, "hud status") || stackWithNativeRow(current, "hud status") {
+		t.Fatal("native stacking should be enabled once")
+	}
+	fields := hudFields(current["statusLine"])
+	if string(fields["stack_with_default"]) != "true" || string(fields["enabled"]) != "false" || string(fields["padding"]) != "1" {
+		t.Fatal("migration lost a display preference")
+	}
+	current["statusLine"] = json.RawMessage(`{"command":"user status"}`)
+	if stackWithNativeRow(current, "hud status") || hudFields(current["statusLine"])["stack_with_default"] != nil {
+		t.Fatal("migration modified another status command")
+	}
+}
+
+func TestNativeRowRestoresLayoutChosenBetweenReleases(t *testing.T) {
+	current := settingsObject{"statusLine": json.RawMessage(`{"command":"hud status","stack_with_default":true}`)}
+	if !restoreHUDSetting(current, "statusLine", "hud status", nil, &nativeLayout{Original: json.RawMessage("false")}) {
+		t.Fatal("expected to restore the managed status line")
+	}
+	if string(current["statusLine"]) != `{"stack_with_default":false}` {
+		t.Fatalf("lost the user's pre-upgrade stacking setting: %s", current["statusLine"])
 	}
 }
 

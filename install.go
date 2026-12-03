@@ -22,17 +22,24 @@ type installReceipt struct {
 	BinaryDigest    string         `json:"binary_sha256"`
 	PreviousDigest  string         `json:"previous_sha256,omitempty"`
 	Configured      bool           `json:"configured"`
+	NativeRow       *nativeLayout  `json:"native_row,omitempty"`
+}
+
+type nativeLayout struct {
+	Original   json.RawMessage `json:"original,omitempty"`
+	Configured bool            `json:"configured"`
 }
 
 func manageInstallation(action string) error {
+	lang := effectiveLanguage()
 	home, err := os.UserHomeDir()
 	if err != nil || !filepath.IsAbs(home) {
-		return fmt.Errorf("无法确定用户主目录的绝对路径")
+		return fmt.Errorf(hudText(lang, "could not determine the home directory", "无法确定用户主目录的绝对路径"))
 	}
 	dir := filepath.Join(home, ".gemini", "antigravity-cli")
 	if action == "uninstall" {
 		if _, err := os.Stat(dir); os.IsNotExist(err) {
-			fmt.Println("AGY HUD 已卸载。")
+			fmt.Println(hudText(lang, "AGY HUD is already uninstalled.", "AGY HUD 已卸载。"))
 			return nil
 		}
 	}
@@ -68,7 +75,7 @@ func manageInstallation(action string) error {
 	var receipt installReceipt
 	if hasReceipt {
 		if err := json.Unmarshal(backup, &receipt); err != nil || receipt.Original == nil || len(receipt.BinaryDigest) != sha256.Size*2 {
-			return fmt.Errorf("安装备份格式有误，请检查 %s", receiptPath)
+			return fmt.Errorf(hudText(lang, "invalid installation backup at %s", "安装备份格式有误，请检查 %s"), receiptPath)
 		}
 	}
 	bin := filepath.Join(home, ".local", "bin", "agy-hud")
@@ -78,12 +85,12 @@ func manageInstallation(action string) error {
 	}
 	if action == "uninstall" {
 		if !hasReceipt {
-			fmt.Println("未找到 AGY HUD 安装记录。")
+			fmt.Println(hudText(lang, "No AGY HUD installation record found.", "未找到 AGY HUD 安装记录。"))
 			return nil
 		}
 		changed := false
 		for key, command := range commands {
-			if restoreHUDSetting(current, key, command, receipt.Original[key]) {
+			if restoreHUDSetting(current, key, command, receipt.Original[key], receipt.NativeRow) {
 				changed = true
 			}
 		}
@@ -100,14 +107,15 @@ func manageInstallation(action string) error {
 		if err := removeHUDBinary(bin, receipt); err != nil {
 			return err
 		}
+		stopDesktopPets()
 		if err := os.Remove(receiptPath); err != nil {
 			return err
 		}
-		fmt.Println("AGY HUD 已卸载，安装后手动修改的配置已保留。")
+		fmt.Println(hudText(lang, "AGY HUD uninstalled. Your later configuration edits were preserved.", "AGY HUD 已卸载，安装后手动修改的配置已保留。"))
 		return nil
 	}
 	if action != "setup" {
-		return fmt.Errorf("未知安装命令 %q", action)
+		return fmt.Errorf(hudText(lang, "unknown installation command %q", "未知安装命令 %q"), action)
 	}
 	source, err := os.Executable()
 	if err != nil {
@@ -123,7 +131,7 @@ func manageInstallation(action string) error {
 		return err
 	}
 	if installed != "" && installed != digest && installed != receipt.BinaryDigest && installed != receipt.PreviousDigest {
-		return fmt.Errorf("目标位置已有其他可执行文件，请先检查 %s", bin)
+		return fmt.Errorf(hudText(lang, "an unmanaged executable already exists at %s", "目标位置已有其他可执行文件，请先检查 %s"), bin)
 	}
 	if !hasReceipt {
 		receipt.Original = settingsObject{}
@@ -134,11 +142,23 @@ func manageInstallation(action string) error {
 			}
 		}
 	}
+	if err := prepareDesktopPet(); err != nil {
+		fmt.Fprintln(os.Stderr, hudText(lang, "Installed features will use the terminal cat until the macOS companion can be built.", "当前将使用终端小猫。安装 macOS 命令行开发工具后可启用可点击小猫。"), err)
+	}
 	// Journal both executable digests before replacement so either setup or
 	// uninstall can recover even if the process stops between atomic writes.
+	saveReceipt := receipt.BinaryDigest != digest || receipt.NativeRow == nil
 	if receipt.BinaryDigest != digest {
 		receipt.PreviousDigest = installed
 		receipt.BinaryDigest = digest
+	}
+	if receipt.NativeRow == nil {
+		// A user may have changed just the native layout since installing
+		// 0.1, when the HUD did not own that property. Journal it before
+		// the first migration, including across an interrupted upgrade.
+		receipt.NativeRow = &nativeLayout{Original: hudFields(current["statusLine"])["stack_with_default"]}
+	}
+	if saveReceipt {
 		if err := saveInstallJSON(receiptPath, receipt, 0600); err != nil {
 			return err
 		}
@@ -151,7 +171,8 @@ func manageInstallation(action string) error {
 			return err
 		}
 	}
-	finishReceipt := !receipt.Configured || receipt.PreviousDigest != ""
+	finishReceipt := !receipt.Configured || !receipt.NativeRow.Configured || receipt.PreviousDigest != ""
+	changed := !receipt.Configured
 	if !receipt.Configured {
 		for key, command := range commands {
 			fields := hudFields(current[key])
@@ -160,18 +181,25 @@ func manageInstallation(action string) error {
 			fields["command"], _ = json.Marshal(command)
 			current[key], _ = json.Marshal(fields)
 		}
+	}
+	// 0.1 receipts already say "configured". Migrate their managed status
+	// command once so agy keeps drawing the original mode/model/effort row.
+	if !receipt.NativeRow.Configured && stackWithNativeRow(current, commands["statusLine"]) {
+		changed = true
+	}
+	if changed {
 		if err := saveSettingsObject(settings, current); err != nil {
 			return err
 		}
-		receipt.Configured = true
 	}
 	if finishReceipt {
+		receipt.Configured, receipt.NativeRow.Configured = true, true
 		receipt.PreviousDigest = ""
 		if err := saveInstallJSON(receiptPath, receipt, 0600); err != nil {
 			return err
 		}
 	}
-	fmt.Printf("AGY HUD 已安装到 %s。请打开新的 agy 会话。\n状态栏和标题的原配置备份在 %s\n", bin, receiptPath)
+	fmt.Printf(hudText(lang, "AGY HUD installed at %s. Open a new agy session.\nOriginal status and title settings are backed up at %s\n", "AGY HUD 已安装到 %s。请打开新的 agy 会话。\n状态栏和标题的原配置备份在 %s\n"), bin, receiptPath)
 	return nil
 }
 
@@ -183,7 +211,7 @@ func lockInstallation(dir *os.File) error {
 			return err
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("另一个 AGY HUD 安装或卸载正在进行，请稍后重试")
+			return fmt.Errorf(hudText(effectiveLanguage(), "another AGY HUD install or uninstall is running; try again shortly", "另一个 AGY HUD 安装或卸载正在进行，请稍后重试"))
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -203,7 +231,7 @@ func readSettingsObject(path string) (settingsObject, bool, error) {
 	}
 	var obj settingsObject
 	if err := json.Unmarshal(data, &obj); err != nil || obj == nil {
-		return nil, false, fmt.Errorf("%s 的内容必须是有效的 JSON 对象", path)
+		return nil, false, fmt.Errorf(hudText(effectiveLanguage(), "expected a valid JSON object in %s", "%s 的内容必须是有效的 JSON 对象"), path)
 	}
 	return obj, true, nil
 }
@@ -216,16 +244,39 @@ func hudFields(value json.RawMessage) settingsObject {
 	return fields
 }
 
-func restoreHUDSetting(obj settingsObject, key, command string, original json.RawMessage) bool {
-	fields := hudFields(obj[key])
+func hudHasCommand(fields settingsObject, command string) bool {
 	var active string
-	if json.Unmarshal(fields["command"], &active) != nil || active != command {
+	return json.Unmarshal(fields["command"], &active) == nil && active == command
+}
+
+func stackWithNativeRow(obj settingsObject, command string) bool {
+	fields := hudFields(obj["statusLine"])
+	if !hudHasCommand(fields, command) || bytes.Equal(fields["stack_with_default"], []byte("true")) {
+		return false
+	}
+	fields["stack_with_default"] = json.RawMessage("true")
+	obj["statusLine"], _ = json.Marshal(fields)
+	return true
+}
+
+func restoreHUDSetting(obj settingsObject, key, command string, original json.RawMessage, nativeRow *nativeLayout) bool {
+	fields := hudFields(obj[key])
+	if !hudHasCommand(fields, command) {
 		return false
 	}
 	before := hudFields(original)
-	for _, field := range []string{"command", "type", "enabled"} {
+	owned := []string{"command", "type", "enabled"}
+	if key == "statusLine" && nativeRow != nil {
+		owned = append(owned, "stack_with_default")
+		if nativeRow.Original != nil {
+			before["stack_with_default"] = nativeRow.Original
+		} else {
+			delete(before, "stack_with_default")
+		}
+	}
+	for _, field := range owned {
 		// Preserve changes such as disabling the display after installation.
-		if field == "enabled" && !bytes.Equal(fields[field], []byte("true")) {
+		if (field == "enabled" || field == "stack_with_default") && !bytes.Equal(fields[field], []byte("true")) {
 			continue
 		}
 		if field == "type" && !bytes.Equal(fields[field], []byte(`"command"`)) {
@@ -261,7 +312,7 @@ func hudBinaryDigest(path string) (string, error) {
 		return "", err
 	}
 	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("目标不是普通可执行文件，请检查 %s", path)
+		return "", fmt.Errorf(hudText(effectiveLanguage(), "expected a regular executable at %s", "目标不是普通可执行文件，请检查 %s"), path)
 	}
 	image, err := os.ReadFile(path)
 	if err != nil {
@@ -279,7 +330,7 @@ func removeHUDBinary(path string, receipt installReceipt) error {
 		return nil
 	}
 	if actual != receipt.BinaryDigest && actual != receipt.PreviousDigest {
-		fmt.Printf("可执行文件已被其他程序修改，保留 %s。\n", path)
+		fmt.Printf(hudText(effectiveLanguage(), "Preserved the modified executable at %s.\n", "可执行文件已被其他程序修改，保留 %s。\n"), path)
 		return nil
 	}
 	return os.Remove(path)

@@ -3,6 +3,6 @@
   "name": "agy-orbit-hud",
   "displayName": "AGY Orbit HUD",
   "logo": "assets/orbit.svg",
-  "version": "0.1.0",
-  "description": "Show agent activity, token use and quota in the Antigravity CLI status line and terminal title."
+  "version": "0.2.0",
+  "description": "A terminal cat for Antigravity CLI. It runs during tasks and shows project, token usage and quota when a turn ends or you click it."
 }

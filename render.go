@@ -12,8 +12,7 @@ import (
 // agy draws the prompt panel around our line. Leave room for its edges.
 const panelMargin = 2
 
-func renderStatus(s hudState) string {
-	width := s.Width
+func hudContentWidth(width int) int {
 	if width <= 0 {
 		width = 80
 	}
@@ -23,11 +22,17 @@ func renderStatus(s hudState) string {
 	if width > panelMargin {
 		width -= panelMargin
 	}
+	return width
+}
+
+func renderStatus(s hudState) string {
+	width := hudContentWidth(s.Width)
 	project := cleanLabel(s.Project)
 	if project == "" {
 		project = "agy"
 	}
-	status, logo := agentDisplay(s)
+	compact := width <= 54
+	status, logo := agentDisplay(s, compact)
 	separator := " │ "
 	quota := cleanLabel(s.QuotaValue)
 	if quota == "" {
@@ -35,28 +40,29 @@ func renderStatus(s hudState) string {
 	}
 	quotaLabel := cleanLabel(s.QuotaLabel)
 	if quotaLabel == "" {
-		quotaLabel = "额度"
+		quotaLabel = hudText(s.Lang, "Quota", "额度")
 	}
-	quota = quotaLabel + " " + quota
-	token := tokenDisplay(s.Input, s.Output)
+	token := tokenDisplay(s.Lang, s.Input, s.Output)
 	splitTokens := ""
 	if s.Input != nil && *s.Input >= 0 && s.Output != nil && *s.Output >= 0 {
 		splitTokens = "↑" + compactNumber(uint64(*s.Input)) + " ↓" + compactNumber(uint64(*s.Output))
 	}
 	stateDisplay := logo + " " + status
-	compact := width <= 54
 	if compact {
 		separator = " "
 		if !s.Confirm {
-			short := strings.TrimSuffix(status, "中")
-			if s.State == "tool_use" {
-				short = "工具"
-			}
-			stateDisplay = logo + short
+			stateDisplay = logo + status
 		}
-		quota = strings.ReplaceAll(strings.Replace(quota, "已用", "用", 1), " ", "")
+		if s.Lang == "zh" {
+			quota = quotaLabel + strings.Replace(quota, "已用", "用", 1)
+		} else {
+			quota = quotaLabel + ":" + quota
+		}
+		quota = strings.ReplaceAll(quota, " ", "")
 		token = strings.ReplaceAll(token, " ", "")
 		splitTokens = ""
+	} else {
+		quota = quotaLabel + " " + quota
 	}
 	// Keep a recognizable project name even on a phone-sized terminal.
 	projectBudget := width / 3
@@ -139,10 +145,10 @@ func renderStatus(s hudState) string {
 		}
 	}
 	if s.ContextPercent != nil && *s.ContextPercent >= 80 && !math.IsInf(*s.ContextPercent, 0) {
-		add(contextSlot, fmt.Sprintf("上下文 %.0f%%", *s.ContextPercent))
+		add(contextSlot, fmt.Sprintf(hudText(s.Lang, "Context %.0f%%", "上下文 %.0f%%"), *s.ContextPercent))
 	}
 	if s.RunningAgents > 0 {
-		add(agentsSlot, fmt.Sprintf("子代理 %d", s.RunningAgents))
+		add(agentsSlot, fmt.Sprintf(hudText(s.Lang, "Agents %d", "子代理 %d"), s.RunningAgents))
 	}
 	if segments[otherQuotaSlot] != "" {
 		add(otherResetSlot, cleanLabel(s.OtherQuotaReset))
@@ -176,12 +182,13 @@ func renderStatus(s hudState) string {
 }
 
 func renderTitle(s hudState) string {
-	state, _ := agentDisplay(s)
+	s.State = petActivity(s)
+	state := petLabel(s, petPhase(s.State, s.Planning, s.Confirm, false), false)
 	prefix := "●"
 	if s.ASCII {
 		prefix = "o"
 	}
-	if s.Confirm {
+	if s.Confirm || s.State == "error" {
 		prefix = "[!]"
 	}
 	parts := []string{prefix + " " + state}
@@ -193,43 +200,54 @@ func renderTitle(s hudState) string {
 	return strings.Join(parts, " · ")
 }
 
-func agentDisplay(s hudState) (label, logo string) {
+type stateLabels struct{ en, zh, shortEN, shortZH string }
+
+var hudStates = map[string]stateLabels{
+	"confirm":        {"Needs approval", "待确认", "Confirm", "待确认"},
+	"working":        {"Working", "处理中", "Work", "处理"},
+	"thinking":       {"Thinking", "思考中", "Think", "思考"},
+	"tool_use":       {"Running tool", "执行工具", "Tool", "工具"},
+	"reviewing":      {"Reviewing", "审阅中", "Review", "审阅"},
+	"authenticating": {"Signing in", "认证中", "Auth", "认证"},
+	"initializing":   {"Starting", "启动中", "Start", "启动"},
+	"error":          {"Error", "错误", "Error", "错误"},
+	"idle":           {"Ready", "就绪", "Ready", "就绪"},
+	"unknown":        {"Unknown", "状态未知", "Unknown", "未知"},
+}
+
+func agentDisplay(s hudState, compact bool) (label, logo string) {
+	state := s.State
 	if s.Confirm {
-		return "待确认", "[!]"
+		state = "confirm"
 	}
-	logo = "·●·"
+	words, ok := hudStates[state]
+	if !ok {
+		words = hudStates["unknown"]
+	}
+	label = hudText(s.Lang, words.en, words.zh)
+	if compact {
+		label = hudText(s.Lang, words.shortEN, words.shortZH)
+	}
+	logo = "·○·"
 	if s.ASCII {
 		logo = ".o."
 	}
-	switch s.State {
+	switch state {
 	case "working", "thinking":
-		frames := [4]string{"⠁●⢀", "⠈●⡀", "⢀●⠁", "⡀●⠈"}
+		frames := [4]string{"[◐]", "[◓]", "[◑]", "[◒]"}
 		if s.ASCII {
-			frames = [4]string{"*o.", "'o.", ".o*", ".o'"}
+			frames = [4]string{"[|]", "[/]", "[-]", "[\\]"}
 		}
-		label = "处理中"
-		if s.State == "thinking" {
-			label = "思考中"
-		}
-		return label, frames[uint64(s.Frame)%uint64(len(frames))]
+		logo = frames[uint64(s.Frame)%uint64(len(frames))]
 	case "tool_use":
-		return "执行工具", logo
-	case "reviewing":
-		return "审阅中", logo
-	case "authenticating":
-		return "认证中", logo
-	case "initializing":
-		return "启动中", logo
-	case "error":
-		return "错误", "[!]"
-	case "idle":
-		return "就绪", logo
-	default:
-		return "状态未知", logo
+		logo = "[>]"
+	case "confirm", "error":
+		logo = "[!]"
 	}
+	return label, logo
 }
 
-func tokenDisplay(in, out *int64) string {
+func tokenDisplay(lang string, in, out *int64) string {
 	var value uint64
 	var direction string
 	haveIn, haveOut := in != nil && *in >= 0, out != nil && *out >= 0
@@ -239,12 +257,12 @@ func tokenDisplay(in, out *int64) string {
 	if haveIn {
 		value += uint64(*in)
 	} else {
-		direction = "出 "
+		direction = hudText(lang, "out ", "出 ")
 	}
 	if haveOut {
 		value += uint64(*out)
 	} else {
-		direction = "入 "
+		direction = hudText(lang, "in ", "入 ")
 	}
 	return direction + compactNumber(value) + " tok"
 }

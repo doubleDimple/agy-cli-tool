@@ -9,7 +9,7 @@ import (
 func TestStatusCommandKeepsRightAlignment(t *testing.T) {
 	var out bytes.Buffer
 	in := strings.NewReader(`{"workspace":{"project_dir":"/demo/project"},"vcs":{"type":"git","branch":"main","dirty":false},"agent_state":"idle","terminal_width":100}`)
-	if err := run([]string{"status"}, in, &out); err != nil {
+	if err := run([]string{"status", "--full"}, in, &out); err != nil {
 		t.Fatal(err)
 	}
 	line := strings.TrimSuffix(out.String(), "\n")

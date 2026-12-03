@@ -16,8 +16,11 @@ import (
 const maxPayloadBytes = 1 << 20
 
 type statusPayload struct {
-	CWD       string `json:"cwd"`
-	Workspace struct {
+	ConversationID string `json:"conversation_id"`
+	SessionID      string `json:"session_id"`
+	CycleMode      string `json:"cycle_mode"`
+	CWD            string `json:"cwd"`
+	Workspace      struct {
 		Project string `json:"project_dir"`
 		Current string `json:"current_dir"`
 	} `json:"workspace"`
@@ -38,6 +41,7 @@ type statusPayload struct {
 	State     string `json:"agent_state"`
 	Confirm   bool   `json:"tool_confirmation_pending"`
 	Width     int    `json:"terminal_width"`
+	Tasks     int    `json:"task_count"`
 	Subagents []struct {
 		Status string `json:"status"`
 	} `json:"subagents"`
@@ -45,6 +49,10 @@ type statusPayload struct {
 }
 
 func readState(r io.Reader, now time.Time) (hudState, error) {
+	return readStateLanguage(r, now, "en")
+}
+
+func readStateLanguage(r io.Reader, now time.Time, lang string) (hudState, error) {
 	var p *statusPayload
 	// The CLI can keep stdin open after the closing brace. Decode one value.
 	if err := json.NewDecoder(io.LimitReader(r, maxPayloadBytes)).Decode(&p); err != nil {
@@ -53,9 +61,21 @@ func readState(r io.Reader, now time.Time) (hudState, error) {
 	if p == nil {
 		return hudState{}, errors.New("expected status line object")
 	}
-	s := hudState{Width: p.Width, State: p.State, Confirm: p.Confirm,
+	s := hudState{Lang: lang, Width: p.Width, State: p.State, Confirm: p.Confirm,
 		VCSType: strings.ToLower(strings.TrimSpace(p.VCS.Type)),
 		Input:   p.Window.Input, Output: p.Window.Output, ContextPercent: p.Window.Percent}
+	s.Model = p.Model.Display
+	if s.Model == "" {
+		s.Model = p.Model.ID
+	}
+	s.ConversationID = p.ConversationID
+	if s.ConversationID == "" {
+		s.ConversationID = p.SessionID
+	}
+	s.CycleMode = p.CycleMode
+	if p.Tasks > 0 {
+		s.BackgroundTasks = p.Tasks
+	}
 	for _, dir := range []string{p.Workspace.Project, p.Workspace.Current, p.CWD} {
 		if dir != "" {
 			s.Project = path.Base(strings.ReplaceAll(dir, `\`, "/"))
@@ -88,13 +108,14 @@ func readState(r io.Reader, now time.Time) (hudState, error) {
 			s.RunningAgents++
 		}
 	}
+	s.Planning = s.State == "planning" || s.CycleMode == "plan" && petBusy(s)
 	family := modelQuotaFamily(p.Model.ID)
 	if family == "" {
 		family = modelQuotaFamily(p.Model.Display)
 	}
 	primary, other := selectQuota(p.Quota, family, now)
-	s.QuotaLabel, s.QuotaValue, s.QuotaReset = primary.label, primary.value, primary.reset
-	s.OtherQuotaLabel, s.OtherQuotaValue, s.OtherQuotaReset = other.label, other.value, other.reset
+	s.QuotaLabel, s.QuotaValue, s.QuotaReset = primary.format(lang)
+	s.OtherQuotaLabel, s.OtherQuotaValue, s.OtherQuotaReset = other.format(lang)
 	return s, nil
 }
 
@@ -110,7 +131,7 @@ type quotaBucket struct {
 func quotaWindow(id string) (family, label string) {
 	id = strings.ToLower(strings.ReplaceAll(id, "_", "-"))
 	for _, window := range []struct{ key, label string }{
-		{"weekly", "7天"}, {"7d", "7天"}, {"5h", "5h"}, {"daily", "24h"}, {"monthly", "月"},
+		{"weekly", "7d"}, {"7d", "7d"}, {"5h", "5h"}, {"daily", "24h"}, {"monthly", "month"},
 	} {
 		if id == window.key {
 			return "", window.label
@@ -167,9 +188,34 @@ func bucketFamily(id string) string {
 }
 
 type quotaReading struct {
-	id, window, label, value, reset string
-	score                           float64
-	sharedFallback                  bool
+	id, window, value, reset string
+	score                    float64
+	amount, sharedFallback   bool
+}
+
+func (reading quotaReading) format(lang string) (label, value, reset string) {
+	if reading.value == "" {
+		return "", "", ""
+	}
+	label = reading.window
+	switch label {
+	case "7d":
+		label = hudText(lang, "7d", "7天")
+	case "month":
+		label = hudText(lang, "month", "月")
+	}
+	if reading.sharedFallback {
+		label = strings.TrimSpace(hudText(lang, "Gemini shared ", "Gemini 共享 ") + label)
+	}
+	if reading.amount {
+		value = fmt.Sprintf(hudText(lang, "%s left", "剩 %s"), reading.value)
+	} else {
+		value = fmt.Sprintf(hudText(lang, "%s used", "已用 %s"), reading.value)
+	}
+	if reading.reset != "" {
+		reset = fmt.Sprintf(hudText(lang, "resets in %s", "%s 后重置"), reading.reset)
+	}
+	return label, value, reset
 }
 
 func selectQuota(buckets map[string]json.RawMessage, family string, now time.Time) (primary, other quotaReading) {
@@ -194,13 +240,15 @@ func selectQuota(buckets map[string]json.RawMessage, family string, now time.Tim
 		// A zero balance binds in either unit. Otherwise use a comparable
 		// percentage when available and an absolute balance as a fallback.
 		var score float64
-		var display string
+		var value string
+		var amount bool
 		switch {
 		case q.Fraction != nil && *q.Fraction >= 0 && *q.Fraction <= 1:
 			score = 2 - *q.Fraction
-			display = fmt.Sprintf("已用 %.0f%%", math.Round((1-*q.Fraction)*100))
+			value = fmt.Sprintf("%.0f%%", math.Round((1-*q.Fraction)*100))
 		case q.Amount != nil && *q.Amount >= 0:
-			display = "剩 " + strconv.FormatFloat(*q.Amount, 'f', -1, 64)
+			value = strconv.FormatFloat(*q.Amount, 'f', -1, 64)
+			amount = true
 			if *q.Amount == 0 {
 				score = 2
 			}
@@ -213,13 +261,9 @@ func selectQuota(buckets map[string]json.RawMessage, family string, now time.Tim
 		if canHaveOwnPool && target == family {
 			hasOwnPool = true
 		}
-		label := window
-		if sharedFallback {
-			label = strings.TrimSpace("Gemini 共享 " + window)
-		}
 		readings = append(readings, quotaReading{
-			id: id, window: window, label: label, value: display, reset: countdown,
-			score: score, sharedFallback: sharedFallback,
+			id: id, window: window, value: value, reset: countdown,
+			score: score, amount: amount, sharedFallback: sharedFallback,
 		})
 	}
 	sort.Slice(readings, func(i, j int) bool {
@@ -265,10 +309,10 @@ func quotaCountdown(q quotaBucket, now time.Time) (string, bool) {
 		return "", true
 	}
 	if minutes < 60 {
-		return fmt.Sprintf("%dm 后重置", minutes), true
+		return fmt.Sprintf("%dm", minutes), true
 	}
 	if minutes < 24*60 {
-		return fmt.Sprintf("%dh%02dm 后重置", minutes/60, minutes%60), true
+		return fmt.Sprintf("%dh%02dm", minutes/60, minutes%60), true
 	}
-	return fmt.Sprintf("%dd%dh 后重置", minutes/1440, minutes%1440/60), true
+	return fmt.Sprintf("%dd%dh", minutes/1440, minutes%1440/60), true
 }

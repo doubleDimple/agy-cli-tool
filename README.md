@@ -1,52 +1,94 @@
 # AGY Orbit HUD
 
-在远端运行 `agy` 时，用一行状态栏查看当前项目、Git 分支、会话 token 和模型额度。终端标题同步显示项目名与工作状态，SSH 会话还会带上远端主机名。
+给 Antigravity CLI（`agy`）加一只终端小猫。它平时窝在本地 Mac 终端窗口的右下角，agent 开始工作就跑起来。一轮结束后，猫窝上方短暂显示本轮用了多少 token、当前模型的额度用了多少。Linux 和 SSH 会话可以在终端最底行显示字符小猫。
 
-![轨道灯从就绪切换到思考、执行工具和待确认的终端预览](docs/orbit-preview.gif)
+agy 自己的模式、模型和推理强度行（如 `auto · Gemini 4 Neon · high`）继续由 agy 绘制，切换模型或模式时也随它更新。HUD 使用 `statusLine.stack_with_default` 将项目信息放在原生行下方。[agy 状态栏配置](https://antigravity.google/docs/cli/statusline/)
 
-## 本地预览
+![小猫在窝里休息、工作时奔跑的像素动画](docs/orbit-preview.gif)
 
-在运行 agy 的 Linux 或 macOS 主机上，从项目根目录执行。源码编译需要 Go 1.17 或更高版本。
+## 本地 Mac
 
-```sh
-go build -o agy-hud .
-./agy-hud preview
-```
-
-预览使用示例用量，在交互终端播放一轮后自动退出。用 `./agy-hud preview --width 40` 查看窄屏效果，用 `./agy-hud preview --ascii` 试用 ASCII 图标。
-
-## 安装和启用
+从源码安装需要 Go 1.17 或更高版本。安装器使用 Xcode Command Line Tools 的 `clang` 编译原生小猫。系统尚未安装这些工具时可运行 `xcode-select --install`。
 
 ```sh
+git clone https://github.com/doubleDimple/agy-cli-tool.git
+cd agy-cli-tool
 ./install.sh
 agy
 ```
 
-安装器将程序放到 `~/.local/bin/agy-hud`，并把状态栏和标题命令写入远端用户的 `~/.gemini/antigravity-cli/settings.json`。之后在任意项目中启动新的 agy 会话就会生效。先前的两项设置保存在同目录的 `agy-hud-installation.json`。
+已克隆过仓库或正在使用旧版 HUD 时，在原仓库目录运行 `git pull --ff-only` 和 `./install.sh` 即可升级。进入你要工作的项目目录，再启动新的 agy 会话，状态栏便会显示那个项目的名称。
 
-如果服务器上已有适配其系统和 CPU 的二进制，直接运行 `./agy-hud setup` 即可安装，服务器无需 Go。若使用 agy 插件管理器，在仓库中运行 `agy plugin install ./`，再在 agy 的输入框中执行 `/agy-orbit-setup`。
+在新的交互会话中，HUD 会尝试把小猫附在当前活动的终端窗口。如果开了多个终端窗口，或由脚本间接启动 agy 后没有看到小猫，可在目标窗口执行以下命令。
 
-## 状态栏读法
+```sh
+~/.local/bin/agy-hud pet
+```
 
-| 显示 | 含义 |
-| --- | --- |
-| `agy-cli-tool │ feat/hud*` | 项目目录名和当前 Git 分支。星号表示有未提交的改动，分离 HEAD 时显示短提交号。 |
-| `⠁●⢀ 思考中` | 轨道灯随 agy 回调换帧。收到 `thinking` 时显示「思考中」，收到 `working` 时显示「处理中」。 |
-| `[!] 待确认` | 有工具操作等待你确认。状态栏和标签页标题同步切换到这个标记。 |
-| `↑12.4k ↓2.1k` | 当前会话累计的输入、输出 token。窄屏合并显示总数。 |
-| `5h 已用 92% │ 24m 后重置` | 当前模型适用的额度和重置时间。如果有多个周期，优先显示剩余比例最低的窗口，宽屏可显示第二个周期。服务只返回数量时，直接显示剩余数量。 |
-| `上下文 86%`、`子代理 2` | 上下文占用达到 80% 或有子代理运行时，按可用宽度显示。 |
+- **空闲时**小猫待在固定的猫窝里。思考、规划、调用工具、审阅和等待确认时，小猫会跑动。只要还有后台任务或子代理在运行，它就会继续跑。
+- **一轮完成时**弹出用量摘要，显示本轮输入与输出 token 的增量，以及当前模型的额度。约六秒后摘要自动收起。开始下一轮时也会收起。计数缺失或回退的方向显示 `—`。
+- **单击小猫**可展开详情，查看项目、Git 分支、当前模型、会话累计输入与输出 token、模型额度和重置时间。摘要自动收起后，仍可点开查看刚完成一轮的用量，直到下一轮开始。再单击一次收起。
 
-状态栏位于 agy 输入框下方并靠右排列。在支持全屏的终端中，可在 agy 的 `/config` 里选择全屏渲染，让输入框贴近窗口底部。使用内联模式时，状态栏跟随输入框。真实会话中的动画和数据随 agy 更新，等待期间如果没有新回调，轨道灯会停在当前帧。可用 `/usage` 对照账号额度。[状态栏接口](https://antigravity.google/docs/cli/statusline/) · [终端标题](https://antigravity.google/docs/cli/title) · [显示设置](https://antigravity.google/docs/settings)
+要在这次会话使用纯文本显示，可运行 `AGY_HUD_PET=off agy`。要直接看到完整的一行统计，可运行 `AGY_HUD_VIEW=full agy`。
 
-终端字体缺少盲文图形时，可以用 `AGY_HUD_ASCII=1 agy` 启动，轨道灯会切换为三格 ASCII 图标。用 `NO_COLOR=1 agy` 关闭状态颜色。
+## Linux 和 SSH
 
-## 暂停和卸载
+在实际运行 agy 的主机上安装 HUD。有 tmux 3.2 或更新版本时，可以在终端底部点击字符小猫。用以下命令启动会话。
 
-在 agy 中使用 `/statusline off` 或 `/title off` 可分别暂停显示，对应的 `on` 命令可再次启用。要卸载并恢复安装前的设置，在 shell 中执行：
+```sh
+~/.local/bin/agy-hud live
+```
+
+字符小猫位于最底行的右端。使用支持终端鼠标事件的 SSH 客户端时，点击猫可展开统计，再点收起。两种姿态和完成摘要使用同一个计时器，即使 agy 暂时没有新的状态更新，猫也能持续跑动或按时收起摘要。
+
+仅有 GNU Screen（`screen`）时，`live` 使用它播放动画和完成摘要。Screen 的底栏仅支持显示。想在这种环境下持续查看完整统计，可以运行 `AGY_HUD_VIEW=full agy`。
+
+也可以直接运行 `agy` 使用输入框下方的状态栏。此时显示随 agy 的回调更新，等待期间可能停在同一帧。终端标签页标题显示工作状态与项目名，SSH 会话还会显示远端主机名。
+
+## 额度和 token 怎么读
+
+以下是一轮完成后，中英文原生浮层显示的同一组示例数据。默认语言为英语。
+
+```text
+api                              Done
+Turn in / out               840 / 160
+Quota       5h 32% used · resets in 24m
+
+api                            已完成
+本轮输入 / 输出              840 / 160
+额度          5h 已用 32% · 24m 后重置
+```
+
+`840 / 160` 表示本轮新增 840 个输入 token 和 160 个输出 token。详情中的 `Session in / out` 是会话累计值。`5h 32% used` 表示当前模型五小时窗口的用量。同组模型可能共享该窗口。多个周期都有数据时，优先展示更紧张的窗口，详情可再显示第二个周期。服务仅返回绝对余额时，HUD 显示剩余数量。可在 agy 里运行 `/usage` 对照额度。[状态栏数据接口](https://antigravity.google/docs/cli/statusline/) · [模型额度](https://antigravity.google/docs/cli/commands/usage/)
+
+## 语言和预览
+
+```sh
+agy-hud lang zh              # 保存中文偏好
+agy-hud lang en              # 恢复英语
+AGY_HUD_LANG=zh agy          # 仅这次会话使用中文
+agy-hud preview --lang zh    # 用示例数据预览中文终端小猫
+agy-hud preview --full       # 对照完整统计行
+```
+
+若 `~/.local/bin` 未加入 `PATH`，请使用 `~/.local/bin/agy-hud`。也可以从源码运行 `go build -o agy-hud .`，再用 `./agy-hud preview --width 40` 看窄屏效果。用 `AGY_HUD_ASCII=1 agy` 切换终端状态图标，用 `NO_COLOR=1 agy` 关闭终端状态颜色。
+
+中文版的终端预览会显示这些状态。
+
+```text
+agy-cli-tool [__=^.^=__] 就绪
+agy-cli-tool ~\_=^.^=/_ 规划中
+agy-cli-tool [__=^.^=__] ✓ 完成 · +2.8k tok · 5h 已用 92%
+```
+
+## 安装位置和卸载
+
+安装器将命令放在 `~/.local/bin/agy-hud`，将状态栏与标题命令写入 `~/.gemini/antigravity-cli/settings.json`，并把安装前这两项设置保存在同目录的 `agy-hud-installation.json`。已有适配当前系统和 CPU 的二进制时，可直接运行 `./agy-hud setup`。若通过 agy 插件管理器安装，可在项目目录运行 `agy plugin install ./`，再在 agy 输入框中执行 `/agy-orbit-setup`。
+
+agy 的 `/statusline off` 和 `/title off` 分别控制输入框下方的状态行和标签页标题，使用对应的 `on` 命令可重新启用。要卸载小猫并恢复原有设置，执行以下命令。
 
 ```sh
 ~/.local/bin/agy-hud uninstall
 ```
 
-如果通过插件管理器安装了设置命令，再执行 `agy plugin uninstall agy-orbit-hud`。
+通过插件管理器安装的用户还可执行 `agy plugin uninstall agy-orbit-hud` 移除设置命令。

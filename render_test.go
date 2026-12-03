@@ -9,12 +9,12 @@ import (
 func TestStatusAtDifferentWidths(t *testing.T) {
 	in, out, ctx := int64(12000), int64(1500), 84.0
 	s := hudState{
-		Project: "服务/api", Branch: "main", Host: "devbox", State: "working",
+		Lang: "zh", Project: "服务/api", Branch: "main", Host: "devbox", State: "working",
 		Dirty: true, QuotaLabel: "5h", QuotaValue: "已用 92%", QuotaReset: "24m 后重置",
 		Input: &in, Output: &out, ContextPercent: &ctx, RunningAgents: 2, Width: 140,
 	}
 	line := renderStatus(s)
-	for _, want := range []string{"服务/api", "main*", "⠁●⢀ 处理中", "5h 已用 92%", "24m 后重置", "↑12k ↓1.5k", "上下文 84%", "子代理 2"} {
+	for _, want := range []string{"服务/api", "main*", "[◐] 处理中", "5h 已用 92%", "24m 后重置", "↑12k ↓1.5k", "上下文 84%", "子代理 2"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("missing %q in %q", want, line)
 		}
@@ -42,21 +42,31 @@ func TestStatusAtDifferentWidths(t *testing.T) {
 func TestFortyColumnsShowEssentials(t *testing.T) {
 	in, out := int64(12400), int64(2100)
 	s := hudState{
-		Width: 40, State: "thinking", Project: "agy-cli-tool", Branch: "feat/hud",
+		Lang: "zh", Width: 40, State: "thinking", Project: "agy-cli-tool", Branch: "feat/hud",
 		QuotaLabel: "5h", QuotaValue: "已用 92%", Input: &in, Output: &out,
 	}
 	line := renderStatus(s)
-	for _, want := range []string{"agy-cli-tool", "⠁●⢀思考", "5h用92%", "14.5ktok"} {
+	for _, want := range []string{"agy-cli-tool", "[◐]思考", "5h用92%", "14.5ktok"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("missing %q at 40 columns: %q", want, line)
 		}
+	}
+	s.Lang, s.QuotaValue = "en", "92% used"
+	line = renderStatus(s)
+	for _, want := range []string{"cli-tool", "[◐]Think", "5h:92%used", "14.5ktok"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("missing %q in English narrow layout: %q", want, line)
+		}
+	}
+	if columns(line) != 38 {
+		t.Fatalf("unexpected width of %q", line)
 	}
 }
 
 func TestSecondQuotaWindowWhenItFits(t *testing.T) {
 	in, out := int64(12400), int64(2100)
 	s := hudState{
-		Width: 120, Project: "agy-cli-tool", Branch: "feature/quota", State: "working",
+		Lang: "zh", Width: 120, Project: "agy-cli-tool", Branch: "feature/quota", State: "working",
 		QuotaLabel: "5h", QuotaValue: "已用 92%", QuotaReset: "24m 后重置",
 		OtherQuotaLabel: "7天", OtherQuotaValue: "已用 36%", OtherQuotaReset: "3d 后重置",
 		Input: &in, Output: &out,
@@ -85,10 +95,10 @@ func TestOnlyStatusIsColored(t *testing.T) {
 		confirm   bool
 		sgr, text string
 	}{
-		{"working", false, "\x1b[36m", "⠁●⢀ 处理中"},
-		{"thinking", false, "\x1b[36m", "⠁●⢀ 思考中"},
-		{"working", true, "\x1b[33m", "[!] 待确认"},
-		{"error", false, "\x1b[31m", "[!] 错误"},
+		{"working", false, "\x1b[36m", "[◐] Working"},
+		{"thinking", false, "\x1b[36m", "[◐] Thinking"},
+		{"working", true, "\x1b[33m", "[!] Needs approval"},
+		{"error", false, "\x1b[31m", "[!] Error"},
 	} {
 		s := hudState{Width: 100, State: tc.state, Confirm: tc.confirm, Project: "服务/api"}
 		plain := renderStatus(s)
@@ -111,7 +121,11 @@ func TestStatusAnimationAndConfirmation(t *testing.T) {
 		for i := range frames {
 			s.Frame = int64(i)
 			frames[i] = renderStatus(s)
-			if !strings.Contains(frames[i], "思考中") {
+			logos := [4]string{"[◐]", "[◓]", "[◑]", "[◒]"}
+			if ascii {
+				logos = [4]string{"[|]", "[/]", "[-]", "[\\]"}
+			}
+			if !strings.Contains(frames[i], logos[i]+" Thinking") || columns(logos[i]) != 3 {
 				t.Fatal(frames[i])
 			}
 			for _, old := range frames[:i] {
@@ -125,7 +139,7 @@ func TestStatusAnimationAndConfirmation(t *testing.T) {
 			t.Fatalf("frame cycle mismatch: %q != %q", got, frames[0])
 		}
 	}
-	s.Confirm, s.Width = true, 20
+	s.Confirm, s.Width, s.Lang = true, 20, "zh"
 	s.Project = "some-team/api"
 	s.Frame = 0
 	waiting := renderStatus(s)
@@ -134,8 +148,50 @@ func TestStatusAnimationAndConfirmation(t *testing.T) {
 		t.Fatal(waiting)
 	}
 	s.Confirm, s.ASCII, s.State, s.Width = false, false, "idle", 80
-	if !strings.Contains(renderStatus(s), "·●· 就绪") {
+	if !strings.Contains(renderStatus(s), "·○· 就绪") {
 		t.Fatal(renderStatus(s))
+	}
+}
+
+func TestLocalizedStatesAndMetrics(t *testing.T) {
+	for _, tc := range []struct {
+		state, en, zh string
+	}{
+		{"idle", "Ready", "就绪"}, {"working", "Working", "处理中"},
+		{"thinking", "Thinking", "思考中"}, {"tool_use", "Running tool", "执行工具"},
+		{"reviewing", "Reviewing", "审阅中"}, {"authenticating", "Signing in", "认证中"},
+		{"initializing", "Starting", "启动中"}, {"error", "Error", "错误"},
+		{"unrecognized", "Unknown", "状态未知"},
+	} {
+		s := hudState{State: tc.state, Project: "服务/api", Host: "build", Width: 120}
+		for _, lang := range []string{"", "en", "zh"} {
+			s.Lang = lang
+			want := tc.en
+			if lang == "zh" {
+				want = tc.zh
+			}
+			status, title := renderStatus(s), renderTitle(s)
+			if !strings.Contains(status, want) || !strings.Contains(title, want+" · 服务/api · build") {
+				t.Fatalf("locale %q, state %q: %q / %q", lang, tc.state, status, title)
+			}
+			s.Frame++
+			if tc.state != "working" && tc.state != "thinking" && renderStatus(s) != status {
+				t.Fatalf("inactive state %q animated", tc.state)
+			}
+		}
+	}
+	ctx := 84.0
+	s := hudState{Width: 120, State: "idle", Project: "服务/api", ContextPercent: &ctx, RunningAgents: 2}
+	if line := renderStatus(s); !strings.Contains(line, "Context 84%") || !strings.Contains(line, "Agents 2") {
+		t.Fatal(line)
+	}
+	s.Confirm = true
+	if got := renderTitle(s); got != "[!] Needs approval · 服务/api" {
+		t.Fatal(got)
+	}
+	s.Lang = "zh"
+	if got := renderTitle(s); got != "[!] 待确认 · 服务/api" {
+		t.Fatal(got)
 	}
 }
 
@@ -145,7 +201,7 @@ func TestRenderTitleAndCleanLabels(t *testing.T) {
 		State: "working", Width: 100,
 	}
 	title := renderTitle(s)
-	if title != "● 处理中 · 项目 api · 研发" {
+	if title != "● Working · 项目 api · 研发" {
 		t.Fatalf("unexpected title %q", title)
 	}
 	s.Frame++
@@ -161,7 +217,7 @@ func TestRenderTitleAndCleanLabels(t *testing.T) {
 }
 
 func TestColumnCountingAndTruncation(t *testing.T) {
-	for text, want := range map[string]int{"e\u0301": 1, "功能": 4, "👩🏽‍💻": 2, "🇨🇳": 2, "✈️": 2, "⠁●⢀": 3} {
+	for text, want := range map[string]int{"e\u0301": 1, "功能": 4, "👩🏽‍💻": 2, "🇨🇳": 2, "✈️": 2, "[◐]": 3} {
 		if got := columns(text); got != want {
 			t.Fatalf("%q: got %d columns, want %d", text, got, want)
 		}
@@ -173,14 +229,14 @@ func TestColumnCountingAndTruncation(t *testing.T) {
 
 func TestTokenDisplayAndOptionalSegments(t *testing.T) {
 	zero, part, max := int64(0), int64(1234), int64(1<<63-1)
-	if tokenDisplay(nil, nil) != "tok —" || tokenDisplay(&zero, &zero) != "0 tok" ||
-		tokenDisplay(&part, nil) != "入 1.2k tok" || tokenDisplay(nil, &part) != "出 1.2k tok" ||
-		tokenDisplay(&max, &max) != "18.4E tok" {
+	if tokenDisplay("", nil, nil) != "tok —" || tokenDisplay("", &zero, &zero) != "0 tok" ||
+		tokenDisplay("zh", &part, nil) != "入 1.2k tok" || tokenDisplay("", nil, &part) != "out 1.2k tok" ||
+		tokenDisplay("", &max, &max) != "18.4E tok" {
 		t.Fatal("incorrect handling of partial, zero or large token counts")
 	}
 	ctx := 79.9
 	line := renderStatus(hudState{Width: 100, Project: "api", State: "idle", ContextPercent: &ctx})
-	if !strings.Contains(line, "额度 —") || strings.Contains(line, "上下文") || strings.Contains(line, "子代理") {
+	if !strings.Contains(line, "Quota —") || strings.Contains(line, "Context") || strings.Contains(line, "Agents") {
 		t.Fatal(line)
 	}
 }

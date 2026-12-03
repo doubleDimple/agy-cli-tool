@@ -96,7 +96,7 @@ func TestCurrentModelQuota(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			in := fmt.Sprintf(`{"model":{"display_name":%q},"quota":{%s}}`, test.model, test.buckets)
-			s, err := readState(strings.NewReader(in), snapshotTime)
+			s, err := readStateLanguage(strings.NewReader(in), snapshotTime, "zh")
 			if err != nil || s.QuotaLabel != test.label || s.QuotaValue != test.value || s.QuotaReset != test.reset {
 				t.Errorf("got (%q,%q,%q,%v), want (%q,%q,%q)", s.QuotaLabel, s.QuotaValue, s.QuotaReset, err, test.label, test.value, test.reset)
 			}
@@ -111,10 +111,30 @@ func TestSelectTwoDistinctQuotaWindows(t *testing.T) {
 		{"Gemini 4 Neon", groups, "7天", "5h", "已用 32%", "25m 后重置"},
 		{"Gemini 4 Argon", groups + `,"gemini-argon-wtu-weekly":{"remaining_fraction":0.05}`, "7天", "", "", ""},
 	} {
-		s, err := readState(strings.NewReader(fmt.Sprintf(`{"model":{"id":%q},"quota":{%s}}`, test.model, test.buckets)), snapshotTime)
+		s, err := readStateLanguage(strings.NewReader(fmt.Sprintf(`{"model":{"id":%q},"quota":{%s}}`, test.model, test.buckets)), snapshotTime, "zh")
 		if err != nil || s.QuotaLabel != test.first || s.OtherQuotaLabel != test.second ||
 			s.OtherQuotaValue != test.secondValue || s.OtherQuotaReset != test.secondReset {
 			t.Errorf("incorrect %s windows: %+v, %v", test.model, s, err)
 		}
+	}
+}
+
+func TestQuotaLanguageDefault(t *testing.T) {
+	const input = `{
+		"model":{"id":"gemini-4-argon"},
+		"quota":{
+			"gemini-weekly":{"remaining_fraction":0.89,"reset_in_seconds":86400},
+			"gemini-5h":{"remaining_amount":12,"reset_in_seconds":1440}
+		}
+	}`
+	s, err := readState(strings.NewReader(input), snapshotTime)
+	if err != nil || s.QuotaLabel != "Gemini shared 7d" || s.QuotaValue != "11% used" || s.QuotaReset != "resets in 1d0h" ||
+		s.OtherQuotaLabel != "Gemini shared 5h" || s.OtherQuotaValue != "12 left" || s.OtherQuotaReset != "resets in 24m" {
+		t.Fatalf("unexpected English quotas: %+v, %v", s, err)
+	}
+	s, err = readStateLanguage(strings.NewReader(input), snapshotTime, "zh")
+	if err != nil || s.QuotaLabel != "Gemini 共享 7天" || s.QuotaValue != "已用 11%" || s.QuotaReset != "1d0h 后重置" ||
+		s.OtherQuotaLabel != "Gemini 共享 5h" || s.OtherQuotaValue != "剩 12" || s.OtherQuotaReset != "24m 后重置" {
+		t.Fatalf("unexpected Chinese quotas: %+v, %v", s, err)
 	}
 }
